@@ -492,51 +492,63 @@ export default function Today({
 
         <Box sx={{ width: "100%", maxWidth: 740, minWidth: 0 }}>
           <Box
-            component="table"
-            aria-label={tableAriaLabel}
             sx={{
-              display: { xs: "table", md: "none" },
-              width: "100%",
-              borderCollapse: "collapse",
-              fontVariantNumeric: "tabular-nums",
-              fontSize: "0.9375rem",
-              "& th, & td": {
-                px: 1,
-                py: 0.85,
-                textAlign: "right",
-                whiteSpace: "nowrap",
-                borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
-              },
-              "& th:first-of-type, & td:first-of-type": {
-                textAlign: "left",
-              },
-              "& thead th": {
-                fontWeight: 600,
-                borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
-              },
+              display: { xs: "block", md: "none" },
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              borderRadius: 1.5,
+              overflow: "hidden",
             }}
           >
-            <thead>
-              <tr>
-                <th scope="col">Dólar</th>
-                <th scope="col">Venta</th>
-                <th scope="col">Compra</th>
-              </tr>
-            </thead>
-            <tbody>
-              {quoteColumns.map((quote) => (
-                <tr key={quote.id}>
-                  <th
-                    scope="row"
-                    style={{ color: quote.color, fontWeight: 600 }}
-                  >
-                    {quote.label}
-                  </th>
-                  <td style={{ color: quote.color }}>{quote.sell}</td>
-                  <td style={{ color: quote.color }}>{quote.buy}</td>
+            <Box
+              component="table"
+              aria-label={tableAriaLabel}
+              sx={{
+                width: "100%",
+                borderCollapse: "collapse",
+                fontVariantNumeric: "tabular-nums",
+                fontSize: "0.9375rem",
+                "& th, & td": {
+                  px: 1.25,
+                  py: 0.9,
+                  textAlign: "right",
+                  whiteSpace: "nowrap",
+                  borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+                },
+                "& th:first-child, & td:first-child": {
+                  textAlign: "left",
+                },
+                "& thead th": {
+                  fontWeight: 600,
+                  backgroundColor: "rgba(255, 255, 255, 0.04)",
+                  borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
+                },
+                "& tbody tr:last-child th, & tbody tr:last-child td": {
+                  borderBottom: "none",
+                },
+              }}
+            >
+              <thead>
+                <tr>
+                  <th scope="col">Dólar</th>
+                  <th scope="col">Venta</th>
+                  <th scope="col">Compra</th>
                 </tr>
-              ))}
-            </tbody>
+              </thead>
+              <tbody>
+                {quoteColumns.map((quote) => (
+                  <tr key={quote.id}>
+                    <th
+                      scope="row"
+                      style={{ color: quote.color, fontWeight: 600 }}
+                    >
+                      {quote.label}
+                    </th>
+                    <td style={{ color: quote.color }}>{quote.sell}</td>
+                    <td style={{ color: quote.color }}>{quote.buy}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Box>
           </Box>
 
           <Box
@@ -544,6 +556,8 @@ export default function Today({
               display: { xs: "none", md: "block" },
               overflowX: "auto",
               width: "100%",
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              borderRadius: 1.5,
             }}
           >
             <Box
@@ -556,9 +570,10 @@ export default function Today({
                 fontSize: "0.95rem",
                 "& th, & td": {
                   px: 1.5,
-                  py: 0.85,
+                  py: 0.9,
                   textAlign: "right",
                   whiteSpace: "nowrap",
+                  borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
                 },
                 "& tbody th": {
                   textAlign: "left",
@@ -566,7 +581,11 @@ export default function Today({
                 },
                 "& thead th": {
                   fontWeight: 600,
+                  backgroundColor: "rgba(255, 255, 255, 0.04)",
                   borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
+                },
+                "& tbody tr:last-child th, & tbody tr:last-child td": {
+                  borderBottom: "none",
                 },
               }}
             >
@@ -691,7 +710,14 @@ export default function Today({
         >
           Comparador de exchanges cripto (USDT/ARS)
         </Typography>
-        <Box sx={{ overflowX: "auto", width: "100%" }}>
+        <Box
+          sx={{
+            overflowX: "auto",
+            width: "100%",
+            border: "1px solid rgba(255, 255, 255, 0.12)",
+            borderRadius: 1.5,
+          }}
+        >
           <Box
             component="table"
             aria-label="Comparador de exchanges cripto USDT a ARS"
@@ -701,18 +727,22 @@ export default function Today({
               fontVariantNumeric: "tabular-nums",
               fontSize: { xs: "0.875rem", sm: "0.95rem" },
               "& th, & td": {
-                px: { xs: 1, sm: 1.5 },
-                py: 0.85,
+                px: { xs: 1.25, sm: 1.5 },
+                py: 0.9,
                 textAlign: "right",
                 whiteSpace: "nowrap",
                 borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
               },
-              "& th:first-of-type, & td:first-of-type": {
+              "& th:first-child, & td:first-child": {
                 textAlign: "left",
               },
               "& thead th": {
                 fontWeight: 600,
+                backgroundColor: "rgba(255, 255, 255, 0.04)",
                 borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
+              },
+              "& tbody tr:last-child th, & tbody tr:last-child td": {
+                borderBottom: "none",
               },
             }}
           >
