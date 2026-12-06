@@ -428,6 +428,8 @@ export default function Graph({
                   stroke="#d1d5db"
                   tick={{ fill: "#d1d5db", fontSize: 12 }}
                   width={isBrecha ? 56 : 72}
+                  domain={["auto", "auto"]}
+                  padding={{ top: 16, bottom: 16 }}
                   tickFormatter={(value: number) =>
                     isBrecha
                       ? `${percentFormatter.format(value)}%`
@@ -470,7 +472,7 @@ export default function Graph({
                 <Legend wrapperStyle={{ color: "#ffffff", paddingTop: 8 }} />
                 {isBrecha ? (
                   <Line
-                    type="monotone"
+                    type="linear"
                     dataKey="brechaSell"
                     name="Brecha Blue vs. Oficial (%)"
                     stroke="#facc15"
@@ -482,7 +484,7 @@ export default function Graph({
                 ) : (
                   <>
                     <Line
-                      type="monotone"
+                      type="linear"
                       dataKey={isBuy ? "oficialBuy" : "oficialSell"}
                       name={isBuy ? "Oficial compra" : "Oficial venta"}
                       stroke="#4ade80"
@@ -491,7 +493,7 @@ export default function Graph({
                       isAnimationActive={false}
                     />
                     <Line
-                      type="monotone"
+                      type="linear"
                       dataKey={isBuy ? "blueBuy" : "blueSell"}
                       name={isBuy ? "Blue compra" : "Blue venta"}
                       stroke="#6ea8fe"

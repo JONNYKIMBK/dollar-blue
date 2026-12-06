@@ -13,7 +13,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CRYPTO_EXCHANGES,
   type ConversionDirection,
@@ -24,7 +24,6 @@ import {
   createUnavailableCryptoExchanges,
   findBestCryptoExchanges,
   formatLastUpdateArt,
-  getExchangeLabel,
   isValidUsdAmountInput,
   parseUsdAmountInput,
   resolveExchange,
@@ -47,10 +46,10 @@ const INITIAL_RATES: TodayRates = {
 const QUOTE_COLORS = {
   oficial: "#4ade80",
   blue: "#6ea8fe",
+  crypto: "#facc15",
   mep: "#c084fc",
   ccl: "#fb923c",
   tarjeta: "#f472b6",
-  crypto: "#facc15",
 } as const;
 
 const amountFormatter = new Intl.NumberFormat("es-AR", {
@@ -104,81 +103,6 @@ function formatUnitArs(
   return `$\u00A0${amountFormatter.format(value)}`;
 }
 
-function buildCopySummary(params: {
-  rates: TodayRates;
-  exchange: CryptoExchangeId;
-  amount: number | null;
-  direction: ConversionDirection;
-  hasLoaded: boolean;
-}): string {
-  const { rates, exchange, amount, direction, hasLoaded } = params;
-  const effectiveAmount = amount ?? (direction === "ars-to-usd" ? 1000 : 1);
-  const inputLabel =
-    direction === "ars-to-usd"
-      ? `$\u00A0${amountFormatter.format(effectiveAmount)} ARS -> USD`
-      : `US$\u00A0${amountFormatter.format(effectiveAmount)} USD -> ARS`;
-
-  const formatPair = (
-    name: string,
-    sell: number | null | undefined,
-    buy: number | null | undefined,
-    available: boolean
-  ) => {
-    const sellText = formatConvertedCell(
-      sell,
-      effectiveAmount,
-      direction,
-      false,
-      hasLoaded && available
-    );
-    const buyText = formatConvertedCell(
-      buy,
-      effectiveAmount,
-      direction,
-      false,
-      hasLoaded && available
-    );
-    return `${name}: Venta ${sellText} | Compra ${buyText}`;
-  };
-
-  const lines = [
-    `Cotización del dólar (${inputLabel})`,
-    formatPair(
-      "Oficial",
-      rates.oficial.value_sell,
-      rates.oficial.value_buy,
-      true
-    ),
-    formatPair("Blue", rates.blue.value_sell, rates.blue.value_buy, true),
-    formatPair(
-      "MEP",
-      rates.mep?.value_sell,
-      rates.mep?.value_buy,
-      rates.mep !== null
-    ),
-    formatPair(
-      "CCL",
-      rates.ccl?.value_sell,
-      rates.ccl?.value_buy,
-      rates.ccl !== null
-    ),
-    formatPair(
-      "Tarjeta",
-      rates.tarjeta?.value_sell,
-      rates.tarjeta?.value_buy,
-      rates.tarjeta !== null
-    ),
-    formatPair(
-      `Cripto (${getExchangeLabel(exchange)})`,
-      rates.crypto.value_sell,
-      rates.crypto.value_buy,
-      rates.cryptoAvailable
-    ),
-  ];
-
-  return lines.join("\n");
-}
-
 interface TodayProps {
   initialData?: TodayRates;
   initialExchange?: CryptoExchangeId;
@@ -204,18 +128,8 @@ export default function Today({
   const [shouldFetch, setShouldFetch] = useState(!initialData);
   const [error, setError] = useState("");
   const [retryCount, setRetryCount] = useState(0);
-  const [copyStatus, setCopyStatus] = useState<"" | "copied" | "error">("");
-  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const amount = parseUsdAmountInput(amountInput);
-
-  useEffect(() => {
-    return () => {
-      if (copyTimerRef.current) {
-        clearTimeout(copyTimerRef.current);
-      }
-    };
-  }, []);
 
   const applyExchangeSelection = (nextExchange: CryptoExchangeId) => {
     setExchange(nextExchange);
@@ -283,33 +197,6 @@ export default function Today({
     setRetryCount((count) => count + 1);
   };
 
-  const handleCopyQuotes = async () => {
-    if (copyTimerRef.current) {
-      clearTimeout(copyTimerRef.current);
-    }
-
-    try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error("Clipboard API unavailable");
-      }
-      const summary = buildCopySummary({
-        rates,
-        exchange,
-        amount,
-        direction,
-        hasLoaded,
-      });
-      await navigator.clipboard.writeText(summary);
-      setCopyStatus("copied");
-    } catch {
-      setCopyStatus("error");
-    }
-
-    copyTimerRef.current = setTimeout(() => {
-      setCopyStatus("");
-    }, 2500);
-  };
-
   useEffect(() => {
     if (!shouldFetch) {
       return;
@@ -371,6 +258,123 @@ export default function Today({
   const cclAvailable = hasLoaded && rates.ccl !== null;
   const tarjetaAvailable = hasLoaded && rates.tarjeta !== null;
 
+  const quoteColumns = [
+    {
+      id: "oficial",
+      label: "Oficial",
+      color: QUOTE_COLORS.oficial,
+      sell: formatConvertedCell(
+        rates.oficial.value_sell,
+        amount,
+        direction,
+        isBaseLoading,
+        baseAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.oficial.value_buy,
+        amount,
+        direction,
+        isBaseLoading,
+        baseAvailable
+      ),
+    },
+    {
+      id: "blue",
+      label: "Blue",
+      color: QUOTE_COLORS.blue,
+      sell: formatConvertedCell(
+        rates.blue.value_sell,
+        amount,
+        direction,
+        isBaseLoading,
+        baseAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.blue.value_buy,
+        amount,
+        direction,
+        isBaseLoading,
+        baseAvailable
+      ),
+    },
+    {
+      id: "crypto",
+      label: "Cripto",
+      color: QUOTE_COLORS.crypto,
+      sell: formatConvertedCell(
+        rates.crypto.value_sell,
+        amount,
+        direction,
+        loading,
+        cryptoAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.crypto.value_buy,
+        amount,
+        direction,
+        loading,
+        cryptoAvailable
+      ),
+    },
+    {
+      id: "mep",
+      label: "MEP",
+      color: QUOTE_COLORS.mep,
+      sell: formatConvertedCell(
+        rates.mep?.value_sell,
+        amount,
+        direction,
+        isBaseLoading,
+        mepAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.mep?.value_buy,
+        amount,
+        direction,
+        isBaseLoading,
+        mepAvailable
+      ),
+    },
+    {
+      id: "ccl",
+      label: "CCL",
+      color: QUOTE_COLORS.ccl,
+      sell: formatConvertedCell(
+        rates.ccl?.value_sell,
+        amount,
+        direction,
+        isBaseLoading,
+        cclAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.ccl?.value_buy,
+        amount,
+        direction,
+        isBaseLoading,
+        cclAvailable
+      ),
+    },
+    {
+      id: "tarjeta",
+      label: "Tarjeta",
+      color: QUOTE_COLORS.tarjeta,
+      sell: formatConvertedCell(
+        rates.tarjeta?.value_sell,
+        amount,
+        direction,
+        isBaseLoading,
+        tarjetaAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.tarjeta?.value_buy,
+        amount,
+        direction,
+        isBaseLoading,
+        tarjetaAvailable
+      ),
+    },
+  ];
+
   const brecha = hasLoaded
     ? calculateBrechaPercent(rates.oficial.value_sell, rates.blue.value_sell)
     : null;
@@ -382,6 +386,9 @@ export default function Today({
   );
 
   const isArsToUsd = direction === "ars-to-usd";
+  const tableAriaLabel = isArsToUsd
+    ? "Conversión de pesos argentinos a dólares"
+    : "Cotizaciones de hoy en pesos argentinos";
 
   return (
     <Box component="section" sx={{ px: 2, mb: 4 }}>
@@ -475,66 +482,74 @@ export default function Today({
               {isArsToUsd ? "Restablecer 1000 ARS" : "Restablecer 1 USD"}
             </Button>
           </Box>
-
-          <Box
-            sx={{
-              mt: 1.5,
-              display: "flex",
-              flexDirection: "column",
-              alignItems: { xs: "center", lg: "flex-start" },
-              gap: 0.75,
-            }}
-          >
-            <Button
-              variant="outlined"
-              size="small"
-              onClick={handleCopyQuotes}
-              disabled={!hasLoaded}
-              sx={{ whiteSpace: "nowrap" }}
-            >
-              {copyStatus === "copied"
-                ? "Cotizaciones copiadas"
-                : "Copiar cotizaciones"}
-            </Button>
-            <Typography
-              variant="caption"
-              role="status"
-              aria-live="polite"
-              sx={{
-                minHeight: 20,
-                color:
-                  copyStatus === "error"
-                    ? "error.main"
-                    : copyStatus === "copied"
-                      ? QUOTE_COLORS.oficial
-                      : "text.secondary",
-              }}
-            >
-              {copyStatus === "copied"
-                ? "Cotizaciones copiadas al portapapeles."
-                : copyStatus === "error"
-                  ? "No se pudo copiar al portapapeles."
-                  : ""}
-            </Typography>
-          </Box>
         </Box>
 
         <Box sx={{ width: "100%", maxWidth: 740, minWidth: 0 }}>
-          <Box sx={{ overflowX: "auto", width: "100%" }}>
+          <Box
+            component="table"
+            aria-label={tableAriaLabel}
+            sx={{
+              display: { xs: "table", md: "none" },
+              width: "100%",
+              borderCollapse: "collapse",
+              fontVariantNumeric: "tabular-nums",
+              fontSize: "0.9375rem",
+              "& th, & td": {
+                px: 1,
+                py: 0.85,
+                textAlign: "right",
+                whiteSpace: "nowrap",
+                borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+              },
+              "& th:first-of-type, & td:first-of-type": {
+                textAlign: "left",
+              },
+              "& thead th": {
+                fontWeight: 600,
+                borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
+              },
+            }}
+          >
+            <thead>
+              <tr>
+                <th scope="col">Dólar</th>
+                <th scope="col">Venta</th>
+                <th scope="col">Compra</th>
+              </tr>
+            </thead>
+            <tbody>
+              {quoteColumns.map((quote) => (
+                <tr key={quote.id}>
+                  <th
+                    scope="row"
+                    style={{ color: quote.color, fontWeight: 600 }}
+                  >
+                    {quote.label}
+                  </th>
+                  <td style={{ color: quote.color }}>{quote.sell}</td>
+                  <td style={{ color: quote.color }}>{quote.buy}</td>
+                </tr>
+              ))}
+            </tbody>
+          </Box>
+
+          <Box
+            sx={{
+              display: { xs: "none", md: "block" },
+              overflowX: "auto",
+              width: "100%",
+            }}
+          >
             <Box
               component="table"
-              aria-label={
-                isArsToUsd
-                  ? "Conversión de pesos argentinos a dólares"
-                  : "Cotizaciones de hoy en pesos argentinos"
-              }
+              aria-label={tableAriaLabel}
               sx={{
                 width: "100%",
                 borderCollapse: "collapse",
                 fontVariantNumeric: "tabular-nums",
-                fontSize: { xs: "0.875rem", sm: "0.95rem" },
+                fontSize: "0.95rem",
                 "& th, & td": {
-                  px: { xs: 1, sm: 1.5 },
+                  px: 1.5,
                   py: 0.85,
                   textAlign: "right",
                   whiteSpace: "nowrap",
@@ -552,140 +567,33 @@ export default function Today({
               <thead>
                 <tr>
                   <th scope="col" aria-label="Operación" />
-                  <th scope="col" style={{ color: QUOTE_COLORS.oficial }}>
-                    Oficial
-                  </th>
-                  <th scope="col" style={{ color: QUOTE_COLORS.blue }}>
-                    Blue
-                  </th>
-                  <th scope="col" style={{ color: QUOTE_COLORS.mep }}>
-                    MEP
-                  </th>
-                  <th scope="col" style={{ color: QUOTE_COLORS.ccl }}>
-                    CCL
-                  </th>
-                  <th scope="col" style={{ color: QUOTE_COLORS.tarjeta }}>
-                    Tarjeta
-                  </th>
-                  <th scope="col" style={{ color: QUOTE_COLORS.crypto }}>
-                    Cripto
-                  </th>
+                  {quoteColumns.map((quote) => (
+                    <th
+                      key={quote.id}
+                      scope="col"
+                      style={{ color: quote.color }}
+                    >
+                      {quote.label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 <tr>
                   <th scope="row">Venta</th>
-                  <td style={{ color: QUOTE_COLORS.oficial }}>
-                    {formatConvertedCell(
-                      rates.oficial.value_sell,
-                      amount,
-                      direction,
-                      isBaseLoading,
-                      baseAvailable
-                    )}
-                  </td>
-                  <td style={{ color: QUOTE_COLORS.blue }}>
-                    {formatConvertedCell(
-                      rates.blue.value_sell,
-                      amount,
-                      direction,
-                      isBaseLoading,
-                      baseAvailable
-                    )}
-                  </td>
-                  <td style={{ color: QUOTE_COLORS.mep }}>
-                    {formatConvertedCell(
-                      rates.mep?.value_sell,
-                      amount,
-                      direction,
-                      isBaseLoading,
-                      mepAvailable
-                    )}
-                  </td>
-                  <td style={{ color: QUOTE_COLORS.ccl }}>
-                    {formatConvertedCell(
-                      rates.ccl?.value_sell,
-                      amount,
-                      direction,
-                      isBaseLoading,
-                      cclAvailable
-                    )}
-                  </td>
-                  <td style={{ color: QUOTE_COLORS.tarjeta }}>
-                    {formatConvertedCell(
-                      rates.tarjeta?.value_sell,
-                      amount,
-                      direction,
-                      isBaseLoading,
-                      tarjetaAvailable
-                    )}
-                  </td>
-                  <td style={{ color: QUOTE_COLORS.crypto }}>
-                    {formatConvertedCell(
-                      rates.crypto.value_sell,
-                      amount,
-                      direction,
-                      loading,
-                      cryptoAvailable
-                    )}
-                  </td>
+                  {quoteColumns.map((quote) => (
+                    <td key={quote.id} style={{ color: quote.color }}>
+                      {quote.sell}
+                    </td>
+                  ))}
                 </tr>
                 <tr>
                   <th scope="row">Compra</th>
-                  <td style={{ color: QUOTE_COLORS.oficial }}>
-                    {formatConvertedCell(
-                      rates.oficial.value_buy,
-                      amount,
-                      direction,
-                      isBaseLoading,
-                      baseAvailable
-                    )}
-                  </td>
-                  <td style={{ color: QUOTE_COLORS.blue }}>
-                    {formatConvertedCell(
-                      rates.blue.value_buy,
-                      amount,
-                      direction,
-                      isBaseLoading,
-                      baseAvailable
-                    )}
-                  </td>
-                  <td style={{ color: QUOTE_COLORS.mep }}>
-                    {formatConvertedCell(
-                      rates.mep?.value_buy,
-                      amount,
-                      direction,
-                      isBaseLoading,
-                      mepAvailable
-                    )}
-                  </td>
-                  <td style={{ color: QUOTE_COLORS.ccl }}>
-                    {formatConvertedCell(
-                      rates.ccl?.value_buy,
-                      amount,
-                      direction,
-                      isBaseLoading,
-                      cclAvailable
-                    )}
-                  </td>
-                  <td style={{ color: QUOTE_COLORS.tarjeta }}>
-                    {formatConvertedCell(
-                      rates.tarjeta?.value_buy,
-                      amount,
-                      direction,
-                      isBaseLoading,
-                      tarjetaAvailable
-                    )}
-                  </td>
-                  <td style={{ color: QUOTE_COLORS.crypto }}>
-                    {formatConvertedCell(
-                      rates.crypto.value_buy,
-                      amount,
-                      direction,
-                      loading,
-                      cryptoAvailable
-                    )}
-                  </td>
+                  {quoteColumns.map((quote) => (
+                    <td key={quote.id} style={{ color: quote.color }}>
+                      {quote.buy}
+                    </td>
+                  ))}
                 </tr>
               </tbody>
             </Box>
@@ -829,7 +737,10 @@ export default function Today({
                         : "transparent",
                     }}
                   >
-                    <th scope="row" style={{ fontWeight: isSelected ? 700 : 500 }}>
+                    <th
+                      scope="row"
+                      style={{ fontWeight: isSelected ? 700 : 500 }}
+                    >
                       <Button
                         variant="text"
                         size="small"
