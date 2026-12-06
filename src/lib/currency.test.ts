@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   calculateBrechaPercent,
+  calculateCryptoSpreadPercent,
   computePresetDateRange,
   convertAmount,
   findBestCryptoExchanges,
@@ -178,7 +179,7 @@ describe("currency helpers", () => {
       });
     });
 
-    it("sorts exchanges by smallest sell-buy spread, breaks ties by lower sell, and places unavailable last", () => {
+    it("sorts exchanges by smallest percentage spread, breaks ties by lower sell, and places unavailable last", () => {
       const input = [
         {
           exchange: "lemoncash" as const,
@@ -221,12 +222,33 @@ describe("currency helpers", () => {
 
       expect(sorted.map((item) => item.exchange)).toEqual([
         "binance",
-        "bitsoalpha",
         "belo",
+        "bitsoalpha",
         "lemoncash",
         "fiwind",
       ]);
       expect(input[0]?.exchange).toBe("lemoncash");
+    });
+
+    it("breaks equal percentage spread ties by lower sell price", () => {
+      const sorted = sortCryptoExchangesBySpread([
+        {
+          exchange: "belo",
+          label: "Belo",
+          value_sell: 2020,
+          value_buy: 2000,
+          available: true,
+        },
+        {
+          exchange: "binance",
+          label: "Binance",
+          value_sell: 1010,
+          value_buy: 1000,
+          available: true,
+        },
+      ]);
+
+      expect(sorted.map((item) => item.exchange)).toEqual(["binance", "belo"]);
     });
   });
 
@@ -240,6 +262,20 @@ describe("currency helpers", () => {
       expect(calculateBrechaPercent(0, 1200)).toBeNull();
       expect(calculateBrechaPercent(-100, 1200)).toBeNull();
       expect(calculateBrechaPercent(Number.NaN, 1200)).toBeNull();
+    });
+
+    it("computes crypto exchange percentage spread between sell and buy", () => {
+      expect(calculateCryptoSpreadPercent(1210, 1190)).toBeCloseTo(
+        ((1210 - 1190) / 1190) * 100
+      );
+      expect(calculateCryptoSpreadPercent(1200, 1200)).toBe(0);
+    });
+
+    it("returns null for crypto spread when sell or buy is non-positive or non-finite", () => {
+      expect(calculateCryptoSpreadPercent(0, 1200)).toBeNull();
+      expect(calculateCryptoSpreadPercent(1200, 0)).toBeNull();
+      expect(calculateCryptoSpreadPercent(-10, 1200)).toBeNull();
+      expect(calculateCryptoSpreadPercent(1200, Number.NaN)).toBeNull();
     });
 
     it("maps historical table rows into sell, buy, and brecha points", () => {
