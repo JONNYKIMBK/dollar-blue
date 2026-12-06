@@ -7,16 +7,22 @@ import {
   findBestCryptoExchanges,
   formatArtDate,
   formatLastUpdateArt,
+  formatShortUpdateArt,
   formatUtcDate,
+  isDefaultGraphQuotes,
   isValidIsoDate,
   isValidUsdAmountInput,
   isWeekdayUtc,
   logApiError,
   mapGraphTableToPoints,
+  normalizeEpochTimestamp,
+  normalizeIsoTimestamp,
   parseUsdAmountInput,
   parseUtcDate,
+  pickLatestTimestamp,
   resolveConversionDirection,
   resolveExchange,
+  resolveGraphQuotes,
   resolveGraphRangePreset,
   resolveGraphSeries,
   serializeError,
@@ -292,6 +298,10 @@ describe("currency helpers", () => {
           oficialBuy: 960,
           blueSell: 1250,
           blueBuy: 1220,
+          cryptoSell: null,
+          cryptoBuy: null,
+          mepSell: null,
+          mepBuy: null,
           brechaSell: 25,
         },
         {
@@ -300,6 +310,32 @@ describe("currency helpers", () => {
           oficialBuy: 0,
           blueSell: 1260,
           blueBuy: 1230,
+          cryptoSell: null,
+          cryptoBuy: null,
+          mepSell: null,
+          mepBuy: null,
+          brechaSell: null,
+        },
+      ]);
+    });
+
+    it("preserves null Oficial/Blue cells on weekend rows while keeping positive crypto values", () => {
+      const points = mapGraphTableToPoints([
+        ["Fecha", "Valor oficial", "Valor blue"],
+        ["2026-03-07", null, null, null, null, 1230, 1210],
+      ]);
+
+      expect(points).toEqual([
+        {
+          date: "2026-03-07",
+          oficialSell: null,
+          oficialBuy: null,
+          blueSell: null,
+          blueBuy: null,
+          cryptoSell: 1230,
+          cryptoBuy: 1210,
+          mepSell: null,
+          mepBuy: null,
           brechaSell: null,
         },
       ]);
@@ -318,6 +354,16 @@ describe("currency helpers", () => {
       expect(resolveGraphRangePreset("7d")).toBe("7d");
       expect(resolveGraphRangePreset("all")).toBe("all");
       expect(resolveGraphRangePreset("5y")).toBeNull();
+
+      expect(resolveGraphQuotes(null)).toEqual(["oficial", "blue"]);
+      expect(resolveGraphQuotes("crypto,oficial,invalid,crypto")).toEqual([
+        "oficial",
+        "crypto",
+      ]);
+      expect(resolveGraphQuotes("mep")).toEqual(["mep"]);
+      expect(resolveGraphQuotes("invalid")).toEqual(["oficial", "blue"]);
+      expect(isDefaultGraphQuotes(["oficial", "blue"])).toBe(true);
+      expect(isDefaultGraphQuotes(["oficial", "blue", "crypto"])).toBe(false);
     });
 
     it("computes ISO date ranges for quick presets", () => {
@@ -344,16 +390,50 @@ describe("currency helpers", () => {
     });
   });
 
-  describe("formatLastUpdateArt", () => {
-    it("formats a valid ISO timestamp in ART locale", () => {
+  describe("timestamp normalization and ART formatting", () => {
+    it("formats a valid ISO timestamp in full and short ART formats", () => {
       const formatted = formatLastUpdateArt("2026-03-10T01:30:00.000Z");
       expect(formatted).toContain("09/03/2026");
       expect(formatted).toContain("22:30");
+
+      expect(formatShortUpdateArt("2026-03-10T01:30:00.000Z")).toBe(
+        "09/03 22:30"
+      );
+    });
+
+    it("normalizes ISO and Unix epoch timestamps in seconds or milliseconds and picks the latest", () => {
+      expect(normalizeIsoTimestamp(" 2026-03-10T15:00:00-03:00 ")).toBe(
+        "2026-03-10T15:00:00-03:00"
+      );
+      expect(normalizeIsoTimestamp("not-a-date")).toBeNull();
+      expect(normalizeIsoTimestamp("")).toBeNull();
+
+      expect(normalizeEpochTimestamp(1773165600)).toBe(
+        "2026-03-10T18:00:00.000Z"
+      );
+      expect(normalizeEpochTimestamp(1773165600000)).toBe(
+        "2026-03-10T18:00:00.000Z"
+      );
+      expect(normalizeEpochTimestamp(0)).toBeNull();
+      expect(normalizeEpochTimestamp(-10)).toBeNull();
+      expect(normalizeEpochTimestamp("bad")).toBeNull();
+
+      expect(
+        pickLatestTimestamp([
+          "2026-03-10T18:00:00.000Z",
+          null,
+          "2026-03-10T21:00:00.000Z",
+          "invalid",
+        ])
+      ).toBe("2026-03-10T21:00:00.000Z");
+      expect(pickLatestTimestamp([null, undefined, "invalid"])).toBeNull();
     });
 
     it("returns null for null or invalid timestamps", () => {
       expect(formatLastUpdateArt(null)).toBeNull();
       expect(formatLastUpdateArt("not-a-date")).toBeNull();
+      expect(formatShortUpdateArt(null)).toBeNull();
+      expect(formatShortUpdateArt("not-a-date")).toBeNull();
     });
   });
 

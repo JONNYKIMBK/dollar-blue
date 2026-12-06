@@ -10,17 +10,32 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 const SAMPLE_CRIPTOYA_ALL = {
-  binance: { ask: 1210, bid: 1190 },
-  belo: { ask: 1220, bid: 1200 },
-  bitsoalpha: { ask: 1215, bid: 1195 },
-  fiwind: { ask: 1225, bid: 1185 },
-  lemoncash: { ask: 1235, bid: 1215 },
+  binance: { ask: 1210, bid: 1190, time: 1773165600 },
+  belo: { ask: 1220, bid: 1200, time: 1773165660 },
+  bitsoalpha: { ask: 1215, bid: 1195, time: 1773165720 },
+  fiwind: { ask: 1225, bid: 1185, time: 1773165780 },
+  lemoncash: { ask: 1235, bid: 1215, time: 1773165840 },
 };
 
 const SAMPLE_DOLARAPI = [
-  { casa: "bolsa", compra: 1240, venta: 1255 },
-  { casa: "contadoconliqui", compra: 1265, venta: 1280 },
-  { casa: "tarjeta", compra: 0, venta: 1365 },
+  {
+    casa: "bolsa",
+    compra: 1240,
+    venta: 1255,
+    fechaActualizacion: "2026-03-10T21:00:00.000Z",
+  },
+  {
+    casa: "contadoconliqui",
+    compra: 1265,
+    venta: 1280,
+    fechaActualizacion: "2026-03-10T21:00:00.000Z",
+  },
+  {
+    casa: "tarjeta",
+    compra: 0,
+    venta: 1365,
+    fechaActualizacion: "2026-03-10T18:00:00.000Z",
+  },
 ];
 
 describe("GET /api/today", () => {
@@ -69,9 +84,21 @@ describe("GET /api/today", () => {
       oficial: { value_sell: 1050, value_buy: 1010 },
       blue: { value_sell: 1220, value_buy: 1200 },
       crypto: { value_sell: 1235, value_buy: 1215 },
-      mep: { value_sell: 1255, value_buy: 1240 },
-      ccl: { value_sell: 1280, value_buy: 1265 },
-      tarjeta: { value_sell: 1365, value_buy: null },
+      mep: {
+        value_sell: 1255,
+        value_buy: 1240,
+        updatedAt: "2026-03-10T21:00:00.000Z",
+      },
+      ccl: {
+        value_sell: 1280,
+        value_buy: 1265,
+        updatedAt: "2026-03-10T21:00:00.000Z",
+      },
+      tarjeta: {
+        value_sell: 1365,
+        value_buy: null,
+        updatedAt: "2026-03-10T18:00:00.000Z",
+      },
       cryptoExchanges: [
         {
           exchange: "binance",
@@ -79,6 +106,7 @@ describe("GET /api/today", () => {
           value_sell: 1210,
           value_buy: 1190,
           available: true,
+          updatedAt: "2026-03-10T18:00:00.000Z",
         },
         {
           exchange: "belo",
@@ -86,6 +114,7 @@ describe("GET /api/today", () => {
           value_sell: 1220,
           value_buy: 1200,
           available: true,
+          updatedAt: "2026-03-10T18:01:00.000Z",
         },
         {
           exchange: "bitsoalpha",
@@ -93,6 +122,7 @@ describe("GET /api/today", () => {
           value_sell: 1215,
           value_buy: 1195,
           available: true,
+          updatedAt: "2026-03-10T18:02:00.000Z",
         },
         {
           exchange: "fiwind",
@@ -100,6 +130,7 @@ describe("GET /api/today", () => {
           value_sell: 1225,
           value_buy: 1185,
           available: true,
+          updatedAt: "2026-03-10T18:03:00.000Z",
         },
         {
           exchange: "lemoncash",
@@ -107,11 +138,17 @@ describe("GET /api/today", () => {
           value_sell: 1235,
           value_buy: 1215,
           available: true,
+          updatedAt: "2026-03-10T18:04:00.000Z",
         },
       ],
       exchange: "lemoncash",
       cryptoAvailable: true,
       lastUpdate: "2026-03-10T15:00:00-03:00",
+      sourceTimestamps: {
+        bluelytics: "2026-03-10T15:00:00-03:00",
+        criptoya: "2026-03-10T18:04:00.000Z",
+        dolarApi: "2026-03-10T21:00:00.000Z",
+      },
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(3);
