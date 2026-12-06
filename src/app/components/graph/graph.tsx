@@ -1,42 +1,72 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Chart } from "react-google-charts";
-import { Box, Button, TextField, Typography } from "@mui/material";
 import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
+  Box,
+  Button,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Typography,
+} from "@mui/material";
+import {
+  GRAPH_RANGE_PRESETS,
   type GraphPoint,
+  type GraphRangePreset,
+  type GraphSeries,
   type GraphTableRow,
+  computePresetDateRange,
   formatArtDate,
   mapGraphTableToPoints,
 } from "@/lib/currency";
+import { updateQueryParams } from "@/lib/url-state";
 
 const CHART_HEIGHT = 400;
 
-function parseLocalMidday(dateStr: string): Date {
-  return new Date(`${dateStr}T12:00:00`);
+const currencyTooltipFormatter = new Intl.NumberFormat("es-AR", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const axisCurrencyFormatter = new Intl.NumberFormat("es-AR", {
+  maximumFractionDigits: 0,
+});
+
+const percentFormatter = new Intl.NumberFormat("es-AR", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+function formatIsoDateForTooltip(isoDate: string): string {
+  const [year, month, day] = isoDate.split("-");
+  if (!year || !month || !day) {
+    return isoDate;
+  }
+  return `${day}/${month}/${year}`;
 }
 
-function generateTicks(rows: GraphPoint[], maxTicks: number): Date[] {
-  if (rows.length === 0) {
-    return [];
+function formatAxisDate(isoDate: string, pointCount: number): string {
+  const [year, month, day] = isoDate.split("-");
+  if (!year || !month || !day) {
+    return isoDate;
   }
-  const timestamps = rows.map((row) => parseLocalMidday(row.date).getTime());
-  const minTs = Math.min(...timestamps);
-  const maxTs = Math.max(...timestamps);
-
-  if (rows.length === 1 || minTs === maxTs) {
-    return [new Date(minTs)];
+  if (pointCount > 365) {
+    return year;
   }
-
-  const tickCount = Math.min(maxTicks, rows.length);
-  const interval = (maxTs - minTs) / (tickCount - 1);
-  const ticks: Date[] = [];
-
-  for (let i = 0; i < tickCount; i++) {
-    ticks.push(new Date(minTs + interval * i));
+  if (pointCount > 30) {
+    return `${month}/${year}`;
   }
-
-  return ticks;
+  return `${day}/${month}/${year}`;
 }
 
 function validateDateRange(
@@ -62,12 +92,26 @@ const getEmptySnapshot = () => "";
 
 interface GraphProps {
   initialData?: GraphPoint[];
+  initialStartDate?: string;
+  initialEndDate?: string;
+  initialPreset?: GraphRangePreset | null;
+  initialSeries?: GraphSeries;
 }
 
-export default function Graph({ initialData }: GraphProps) {
+export default function Graph({
+  initialData,
+  initialStartDate = "",
+  initialEndDate = "",
+  initialPreset = null,
+  initialSeries = "sell",
+}: GraphProps) {
   const [data, setData] = useState<GraphPoint[]>(initialData ?? []);
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
+  const [startDate, setStartDate] = useState(initialStartDate);
+  const [endDate, setEndDate] = useState(initialEndDate);
+  const [activePreset, setActivePreset] = useState<GraphRangePreset | null>(
+    initialPreset
+  );
+  const [series, setSeries] = useState<GraphSeries>(initialSeries);
   const [loading, setLoading] = useState(!initialData);
   const [shouldFetch, setShouldFetch] = useState(!initialData);
   const [fetchError, setFetchError] = useState("");
@@ -87,20 +131,71 @@ export default function Graph({ initialData }: GraphProps) {
   const handleStartDateChange = (
     event: React.ChangeEvent<HTMLInputElement>
   ) => {
-    setStartDate(event.target.value);
+    const nextStart = event.target.value;
+    setActivePreset(null);
+    setStartDate(nextStart);
     setShouldFetch(true);
+    updateQueryParams({
+      range: null,
+      start: nextStart || null,
+      end: endDate || null,
+    });
   };
 
   const handleEndDateChange = (event: React.ChangeEvent<HTMLInputElement>) => {
-    setEndDate(event.target.value);
+    const nextEnd = event.target.value;
+    setActivePreset(null);
+    setEndDate(nextEnd);
     setShouldFetch(true);
+    updateQueryParams({
+      range: null,
+      start: startDate || null,
+      end: nextEnd || null,
+    });
+  };
+
+  const handlePresetChange = (
+    _event: React.MouseEvent<HTMLElement>,
+    nextPreset: GraphRangePreset | null
+  ) => {
+    if (!nextPreset) {
+      return;
+    }
+    const todayArt = maxDate || formatArtDate();
+    const range = computePresetDateRange(nextPreset, todayArt);
+    setActivePreset(nextPreset);
+    setStartDate(range.startDate);
+    setEndDate(range.endDate);
+    setFetchError("");
+    setShouldFetch(true);
+    updateQueryParams({
+      range: nextPreset,
+      start: null,
+      end: null,
+    });
+  };
+
+  const handleSeriesChange = (
+    _event: React.MouseEvent<HTMLElement>,
+    nextSeries: GraphSeries | null
+  ) => {
+    if (!nextSeries || nextSeries === series) {
+      return;
+    }
+    setSeries(nextSeries);
+    updateQueryParams({
+      series: nextSeries === "sell" ? null : nextSeries,
+    });
   };
 
   const handleReset = () => {
-    const hadDates = startDate !== "" || endDate !== "";
+    const hadDates =
+      startDate !== "" || endDate !== "" || activePreset !== null;
+    setActivePreset(null);
     setStartDate("");
     setEndDate("");
     setFetchError("");
+    updateQueryParams({ range: null, start: null, end: null });
     if (hadDates) {
       setShouldFetch(true);
     } else if (fetchError) {
@@ -148,6 +243,7 @@ export default function Graph({ initialData }: GraphProps) {
         };
 
         setData(mapGraphTableToPoints(todayGraph.data));
+        setShouldFetch(false);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -165,80 +261,61 @@ export default function Graph({ initialData }: GraphProps) {
     return () => controller.abort();
   }, [startDate, endDate, validationError, retryCount, shouldFetch]);
 
-  const format = useMemo(() => {
-    if (data.length > 365) {
-      return "yyyy";
-    }
-    if (data.length > 30) {
-      return "MM/yyyy";
-    }
-    return "dd/MM/yyyy";
-  }, [data.length]);
-
-  const ticks = useMemo(() => generateTicks(data, 7), [data]);
-
-  const chartData = useMemo(
-    () => [
-      ["Fecha", "Valor oficial", "Valor blue"],
-      ...data.map((row) => [
-        parseLocalMidday(row.date),
-        row.oficialSell,
-        row.blueSell,
-      ]),
-    ],
-    [data]
-  );
-
-  const options = useMemo(
-    () => ({
-      title: "Evolución del dólar",
-      titleTextStyle: {
-        color: "white",
-      },
-      hAxis: {
-        ticks,
-        format,
-        textStyle: {
-          color: "white",
-        },
-        gridlines: {
-          color: "none",
-        },
-      },
-      vAxis: {
-        textStyle: {
-          color: "white",
-        },
-        gridlines: {
-          color: "rgba(255, 255, 255, 0.14)",
-        },
-        minorGridlines: {
-          color: "transparent",
-        },
-      },
-      legend: {
-        position: "bottom",
-        textStyle: {
-          color: "white",
-        },
-      },
-      colors: ["#4ade80", "#6ea8fe"],
-      backgroundColor: "#212121",
-    }),
-    [ticks, format]
-  );
-
   const displayError = validationError || fetchError;
   const isLoading = loading && !validationError;
+  const isBrecha = series === "brecha";
+  const isBuy = series === "buy";
 
   return (
-    <Box component="section" sx={{ px: 2 }}>
-      <Typography variant="h5" component="h2" sx={{ fontWeight: 500 }}>
+    <Box component="section" sx={{ px: 2, pb: 4, maxWidth: 1120, mx: "auto" }}>
+      <Typography
+        variant="h5"
+        component="h2"
+        sx={{ fontWeight: 500, textWrap: "balance" }}
+      >
         Evolución histórica
       </Typography>
+
       <Box
         sx={{
-          marginTop: 2,
+          mt: 2,
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "space-between",
+          alignItems: "center",
+          gap: 2,
+        }}
+      >
+        <ToggleButtonGroup
+          value={activePreset}
+          exclusive
+          onChange={handlePresetChange}
+          size="small"
+          aria-label="Rango rápido de fechas"
+        >
+          {GRAPH_RANGE_PRESETS.map((preset) => (
+            <ToggleButton key={preset.id} value={preset.id}>
+              {preset.label}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+
+        <ToggleButtonGroup
+          value={series}
+          exclusive
+          onChange={handleSeriesChange}
+          size="small"
+          aria-label="Serie del gráfico"
+        >
+          <ToggleButton value="sell">Venta</ToggleButton>
+          <ToggleButton value="buy">Compra</ToggleButton>
+          <ToggleButton value="brecha">Brecha %</ToggleButton>
+        </ToggleButtonGroup>
+      </Box>
+
+      <Box
+        sx={{
+          mt: 2,
           display: "flex",
           flexDirection: { xs: "column", sm: "row" },
           justifyContent: "space-evenly",
@@ -284,7 +361,7 @@ export default function Graph({ initialData }: GraphProps) {
           justifyContent: "center",
           alignItems: "center",
           gap: 1.5,
-          marginTop: 1.5,
+          mt: 1.5,
           minHeight: 32,
         }}
       >
@@ -311,32 +388,121 @@ export default function Graph({ initialData }: GraphProps) {
           position: "relative",
           height: `${CHART_HEIGHT}px`,
           minHeight: `${CHART_HEIGHT}px`,
+          width: "100%",
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
         }}
       >
         {data.length > 0 ? (
-          <Box sx={{ width: "100%", height: `${CHART_HEIGHT}px` }}>
-            <Chart
-              chartType="LineChart"
-              loader={
-                <Box
-                  sx={{
-                    height: `${CHART_HEIGHT}px`,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
+          <Box
+            role="img"
+            aria-label={
+              isBrecha
+                ? "Gráfico histórico de brecha porcentual entre dólar blue y oficial"
+                : isBuy
+                  ? "Gráfico histórico de cotización de compra del dólar oficial y blue"
+                  : "Gráfico histórico de cotización de venta del dólar oficial y blue"
+            }
+            sx={{ width: "100%", height: `${CHART_HEIGHT}px` }}
+          >
+            <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
+              <LineChart
+                data={data}
+                margin={{ top: 16, right: 20, left: 8, bottom: 8 }}
+              >
+                <CartesianGrid
+                  stroke="rgba(255, 255, 255, 0.14)"
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="date"
+                  stroke="#d1d5db"
+                  tick={{ fill: "#d1d5db", fontSize: 12 }}
+                  minTickGap={32}
+                  tickFormatter={(value: string) =>
+                    formatAxisDate(value, data.length)
+                  }
+                />
+                <YAxis
+                  stroke="#d1d5db"
+                  tick={{ fill: "#d1d5db", fontSize: 12 }}
+                  width={isBrecha ? 56 : 72}
+                  tickFormatter={(value: number) =>
+                    isBrecha
+                      ? `${percentFormatter.format(value)}%`
+                      : `$\u00A0${axisCurrencyFormatter.format(value)}`
+                  }
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: "#181818",
+                    border: "1px solid rgba(255, 255, 255, 0.22)",
+                    borderRadius: 8,
+                    color: "#ffffff",
                   }}
-                >
-                  Cargando gráfico…
-                </Box>
-              }
-              data={chartData}
-              options={options}
-              width="100%"
-              height={`${CHART_HEIGHT}px`}
-            />
+                  labelStyle={{
+                    color: "#d1d5db",
+                    marginBottom: 4,
+                    fontWeight: 600,
+                  }}
+                  labelFormatter={(label) =>
+                    formatIsoDateForTooltip(String(label))
+                  }
+                  formatter={(value, name) => {
+                    if (value === null || value === undefined || value === "") {
+                      return ["N/D", String(name)];
+                    }
+                    const numeric =
+                      typeof value === "number" ? value : Number(value);
+                    if (!Number.isFinite(numeric)) {
+                      return ["N/D", String(name)];
+                    }
+                    if (isBrecha) {
+                      return [`${percentFormatter.format(numeric)}%`, String(name)];
+                    }
+                    return [
+                      `$\u00A0${currencyTooltipFormatter.format(numeric)}`,
+                      String(name),
+                    ];
+                  }}
+                />
+                <Legend wrapperStyle={{ color: "#ffffff", paddingTop: 8 }} />
+                {isBrecha ? (
+                  <Line
+                    type="monotone"
+                    dataKey="brechaSell"
+                    name="Brecha Blue vs. Oficial (%)"
+                    stroke="#facc15"
+                    strokeWidth={2}
+                    dot={false}
+                    connectNulls
+                    isAnimationActive={false}
+                  />
+                ) : (
+                  <>
+                    <Line
+                      type="monotone"
+                      dataKey={isBuy ? "oficialBuy" : "oficialSell"}
+                      name={isBuy ? "Oficial compra" : "Oficial venta"}
+                      stroke="#4ade80"
+                      strokeWidth={2}
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                    <Line
+                      type="monotone"
+                      dataKey={isBuy ? "blueBuy" : "blueSell"}
+                      name={isBuy ? "Blue compra" : "Blue venta"}
+                      stroke="#6ea8fe"
+                      strokeWidth={2}
+                      dot={false}
+                      isAnimationActive={false}
+                    />
+                  </>
+                )}
+              </LineChart>
+            </ResponsiveContainer>
           </Box>
         ) : !isLoading ? (
           <Typography variant="body1" sx={{ textAlign: "center", px: 2 }}>
