@@ -58,6 +58,11 @@ const amountFormatter = new Intl.NumberFormat("es-AR", {
   maximumFractionDigits: 2,
 });
 
+const comparatorAmountFormatter = new Intl.NumberFormat("es-AR", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
 const percentFormatter = new Intl.NumberFormat("es-AR", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
@@ -101,7 +106,7 @@ function formatUnitArs(
   if (!isAvailable || value <= 0) {
     return "N/D";
   }
-  return `$\u00A0${amountFormatter.format(value)}`;
+  return `$\u00A0${comparatorAmountFormatter.format(value)}`;
 }
 
 interface TodayProps {
@@ -751,7 +756,6 @@ export default function Today({
                 <th scope="col">Exchange</th>
                 <th scope="col">Venta</th>
                 <th scope="col">Compra</th>
-                <th scope="col">Destacado</th>
               </tr>
             </thead>
             <tbody>
@@ -803,40 +807,30 @@ export default function Today({
                         fontWeight: isBestSell ? 700 : 400,
                       }}
                     >
-                      {formatUnitArs(
-                        item.value_sell,
-                        isBaseLoading,
-                        hasLoaded && item.available
-                      )}
-                    </td>
-                    <td
-                      style={{
-                        color: isBestBuy ? QUOTE_COLORS.blue : "#ffffff",
-                        fontWeight: isBestBuy ? 700 : 400,
-                      }}
-                    >
-                      {formatUnitArs(
-                        item.value_buy,
-                        isBaseLoading,
-                        hasLoaded && item.available
-                      )}
-                    </td>
-                    <td>
                       <Box
                         sx={{
                           display: "inline-flex",
-                          gap: 0.75,
-                          justifyContent: "flex-end",
+                          flexDirection: "column",
+                          alignItems: "flex-end",
+                          gap: 0.35,
                         }}
                       >
+                        <span>
+                          {formatUnitArs(
+                            item.value_sell,
+                            isBaseLoading,
+                            hasLoaded && item.available
+                          )}
+                        </span>
                         {isBestSell ? (
                           <Box
                             component="span"
                             sx={{
-                              px: 1,
-                              py: 0.25,
+                              px: 0.75,
+                              py: 0.15,
                               borderRadius: 1,
-                              fontSize: "0.75rem",
+                              fontSize: "0.7rem",
+                              lineHeight: 1.3,
                               fontWeight: 600,
                               backgroundColor: "#14532d",
                               color: "#dcfce7",
@@ -845,14 +839,38 @@ export default function Today({
                             Mejor venta
                           </Box>
                         ) : null}
+                      </Box>
+                    </td>
+                    <td
+                      style={{
+                        color: isBestBuy ? QUOTE_COLORS.blue : "#ffffff",
+                        fontWeight: isBestBuy ? 700 : 400,
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          display: "inline-flex",
+                          flexDirection: "column",
+                          alignItems: "flex-end",
+                          gap: 0.35,
+                        }}
+                      >
+                        <span>
+                          {formatUnitArs(
+                            item.value_buy,
+                            isBaseLoading,
+                            hasLoaded && item.available
+                          )}
+                        </span>
                         {isBestBuy ? (
                           <Box
                             component="span"
                             sx={{
-                              px: 1,
-                              py: 0.25,
+                              px: 0.75,
+                              py: 0.15,
                               borderRadius: 1,
-                              fontSize: "0.75rem",
+                              fontSize: "0.7rem",
+                              lineHeight: 1.3,
                               fontWeight: 600,
                               backgroundColor: "#1e3a8a",
                               color: "#dbeafe",
@@ -861,7 +879,6 @@ export default function Today({
                             Mejor compra
                           </Box>
                         ) : null}
-                        {!isBestSell && !isBestBuy ? "—" : null}
                       </Box>
                     </td>
                   </tr>
