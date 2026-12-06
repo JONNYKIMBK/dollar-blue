@@ -177,7 +177,7 @@ describe("GET /api/graph", () => {
     expect(console.error).toHaveBeenCalled();
   });
 
-  it("returns default 30-weekday ART range when no query params are provided", async () => {
+  it("returns default 30-weekday ART range when no query params are provided and includes live todayMep", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-03-10T01:30:00.000Z"));
 
@@ -190,6 +190,16 @@ describe("GET /api/graph", () => {
             { date: "2026-03-06", source: "Blue", value_sell: 1210, value_buy: 1190 },
           ])
         );
+      }
+      if (url.includes("dolarapi")) {
+        return Promise.resolve(
+          jsonResponse([
+            { casa: "bolsa", compra: 1240, venta: 1255 },
+          ])
+        );
+      }
+      if (url.includes("argentinadatos")) {
+        return Promise.resolve(jsonResponse([]));
       }
       return Promise.resolve(
         jsonResponse({
@@ -208,6 +218,32 @@ describe("GET /api/graph", () => {
       ["Fecha", "Valor oficial", "Valor blue"],
       ["2026-03-06", 1040, 1000, 1210, 1190, 0, 0],
       ["2026-03-09", 1050, 1010, 1220, 1200, 0, 0],
+    ]);
+    expect(body.points).toEqual([
+      {
+        date: "2026-03-06",
+        oficialSell: 1040,
+        oficialBuy: 1000,
+        blueSell: 1210,
+        blueBuy: 1190,
+        cryptoSell: null,
+        cryptoBuy: null,
+        mepSell: null,
+        mepBuy: null,
+        brechaSell: ((1210 - 1040) / 1040) * 100,
+      },
+      {
+        date: "2026-03-09",
+        oficialSell: 1050,
+        oficialBuy: 1010,
+        blueSell: 1220,
+        blueBuy: 1200,
+        cryptoSell: null,
+        cryptoBuy: null,
+        mepSell: 1255,
+        mepBuy: 1240,
+        brechaSell: ((1220 - 1050) / 1050) * 100,
+      },
     ]);
   });
 

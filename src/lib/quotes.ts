@@ -995,7 +995,7 @@ export async function getHistoricalRates(
   let todayCrypto: BluelyticsQuote | null = null;
   if (criptoResult.status === "fulfilled") {
     todayCrypto = criptoResult.value;
-  } else if (needsToday && exchange) {
+  } else if (includesToday && exchange) {
     logApiError(logRoute, "Failed to fetch CriptoYa quotes", {
       exchange,
       error: serializeError(criptoResult.reason),
@@ -1029,23 +1029,26 @@ export async function getHistoricalSeries(
       ? params.exchange
       : undefined;
   const isEndToday = endDate === todayArt;
-  const needsToday = !startDate && isEndToday;
+  const isTodayWeekday = isWeekdayUtc(parseUtcDate(todayArt));
+  const needsToday = !startDate && isEndToday && isTodayWeekday;
   const includesToday =
-    needsToday ||
+    (!startDate && isEndToday) ||
     (Boolean(startDate) && startDate! <= todayArt && endDate >= todayArt);
 
   const [
     indexResult,
     todayResult,
     criptoTodayResult,
+    dolarApiResult,
     criptoHistoryResult,
     mepHistoryResult,
   ] = await Promise.allSettled([
     getHistoricalIndex(),
-    includesToday ? getBluelyticsLatest() : Promise.resolve(null),
+    includesToday && isTodayWeekday ? getBluelyticsLatest() : Promise.resolve(null),
     includesToday && exchange
       ? getCriptoYaQuote(exchange)
       : Promise.resolve(null),
+    includesToday && isTodayWeekday ? getDolarApiDolares() : Promise.resolve(null),
     getArgentinaDatosCriptoHistory(),
     getArgentinaDatosMepHistory(),
   ]);
@@ -1075,10 +1078,21 @@ export async function getHistoricalSeries(
   let todayCrypto: BluelyticsQuote | null = null;
   if (criptoTodayResult.status === "fulfilled") {
     todayCrypto = criptoTodayResult.value;
-  } else if (needsToday && exchange) {
+  } else if (includesToday && exchange) {
     logApiError(logRoute, "Failed to fetch CriptoYa quotes", {
       exchange,
       error: serializeError(criptoTodayResult.reason),
+    });
+  }
+
+  let todayMep: QuoteRate | null = null;
+  if (dolarApiResult.status === "fulfilled") {
+    todayMep = dolarApiResult.value?.mep ?? null;
+  } else if (includesToday && isTodayWeekday) {
+    logApiError(logRoute, "Failed to fetch DolarApi quotes for historical series", {
+      startDate: startDate ?? null,
+      endDate,
+      error: serializeError(dolarApiResult.reason),
     });
   }
 
@@ -1113,6 +1127,7 @@ export async function getHistoricalSeries(
     todayArt,
     todayLatest: todayResult.status === "fulfilled" ? todayResult.value : null,
     todayCrypto,
+    todayMep,
   });
 
   return {
@@ -1226,7 +1241,8 @@ export async function getInitialDashboardData(
   }
 
   let graphPoints: GraphPoint[] | null = null;
-  const needsTodayForGraph = !startDate && endDate === todayArt;
+  const needsTodayForGraph =
+    !startDate && endDate === todayArt && isWeekdayUtc(parseUtcDate(todayArt));
   if (
     indexResult.status === "fulfilled" &&
     (!needsTodayForGraph || todayLatest)

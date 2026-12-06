@@ -143,8 +143,12 @@ export default function Today({
     if (hasLoaded && cachedEntry) {
       setRates((prev) => {
         const nextCryptoUpdatedAt = cachedEntry.available
-          ? (cachedEntry.updatedAt ?? prev.sourceTimestamps?.criptoya ?? null)
-          : (prev.sourceTimestamps?.criptoya ?? null);
+          ? (cachedEntry.updatedAt ?? null)
+          : pickLatestTimestamp(
+              prev.cryptoExchanges
+                .filter((item) => item.available)
+                .map((item) => item.updatedAt)
+            );
 
         return {
           ...prev,
@@ -273,10 +277,11 @@ export default function Today({
   const selectedExchangeEntry = rates.cryptoExchanges.find(
     (item) => item.exchange === exchange
   );
-  const cryptoTimestamp =
-    (selectedExchangeEntry?.available ? selectedExchangeEntry.updatedAt : null) ??
-    rates.sourceTimestamps?.criptoya ??
-    null;
+  const cryptoTimestamp = selectedExchangeEntry
+    ? selectedExchangeEntry.available
+      ? (selectedExchangeEntry.updatedAt ?? null)
+      : (rates.sourceTimestamps?.criptoya ?? null)
+    : (rates.sourceTimestamps?.criptoya ?? null);
   const dolarApiTimestamp =
     rates.sourceTimestamps?.dolarApi ??
     pickLatestTimestamp([

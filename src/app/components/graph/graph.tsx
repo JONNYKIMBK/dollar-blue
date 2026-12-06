@@ -331,6 +331,26 @@ export default function Graph({
     [data, isBuy]
   );
 
+  const chartData = useMemo(
+    () =>
+      data.filter((point) => {
+        if (isBrecha) {
+          return point.brechaSell !== null;
+        }
+        return (
+          (showOficial &&
+            (isBuy ? point.oficialBuy !== null : point.oficialSell !== null)) ||
+          (showBlue &&
+            (isBuy ? point.blueBuy !== null : point.blueSell !== null)) ||
+          (showCrypto &&
+            (isBuy ? point.cryptoBuy !== null : point.cryptoSell !== null)) ||
+          (showMep &&
+            (isBuy ? point.mepBuy !== null : point.mepSell !== null))
+        );
+      }),
+    [data, isBrecha, isBuy, showBlue, showCrypto, showMep, showOficial]
+  );
+
   const activeQuoteLabels = GRAPH_QUOTE_OPTIONS.filter((option) =>
     selectedQuotes.includes(option.id)
   ).map((option) => option.label.toLowerCase());
@@ -563,7 +583,7 @@ export default function Graph({
             justifyContent: "center",
           }}
         >
-        {data.length > 0 ? (
+        {chartData.length > 0 ? (
           <Box
             role="img"
             aria-label={chartAriaLabel}
@@ -571,7 +591,7 @@ export default function Graph({
           >
             <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
               <LineChart
-                data={data}
+                data={chartData}
                 margin={{ top: 16, right: 20, left: 8, bottom: 8 }}
               >
                 <CartesianGrid
@@ -584,7 +604,7 @@ export default function Graph({
                   tick={{ fill: "#d1d5db", fontSize: 12 }}
                   minTickGap={32}
                   tickFormatter={(value: string) =>
-                    formatAxisDate(value, data.length)
+                    formatAxisDate(value, chartData.length)
                   }
                 />
                 <YAxis
@@ -716,7 +736,7 @@ export default function Graph({
               alignItems: "center",
               justifyContent: "center",
               backgroundColor:
-                data.length > 0 ? "rgba(24, 25, 28, 0.72)" : "transparent",
+                chartData.length > 0 ? "rgba(24, 25, 28, 0.72)" : "transparent",
             }}
           >
             <Typography variant="body1">Cargando gráfico…</Typography>

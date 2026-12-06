@@ -330,6 +330,72 @@ describe("quotes data layer", () => {
       ]);
     });
 
+    it("handles default 30-weekday window on a weekend todayArt and uses todayMep fallback on weekdays", () => {
+      const weekendDefaultPoints = buildHistoricalPoints({
+        index: {
+          "2026-03-06": {
+            oficial: { value_sell: 1040, value_buy: 1000 },
+            blue: { value_sell: 1210, value_buy: 1190 },
+          },
+        },
+        cryptoIndex: {
+          "2026-03-07": { value_sell: 1225, value_buy: 1210 },
+        },
+        endDate: "2026-03-08",
+        todayArt: "2026-03-08",
+        todayLatest: null,
+        todayCrypto: { value_sell: 1232, value_buy: 1218 },
+      });
+
+      expect(weekendDefaultPoints.map((p) => p.date)).toEqual([
+        "2026-03-06",
+        "2026-03-07",
+        "2026-03-08",
+      ]);
+      expect(weekendDefaultPoints[2]).toEqual({
+        date: "2026-03-08",
+        oficialSell: null,
+        oficialBuy: null,
+        blueSell: null,
+        blueBuy: null,
+        cryptoSell: 1232,
+        cryptoBuy: 1218,
+        mepSell: null,
+        mepBuy: null,
+        brechaSell: null,
+      });
+
+      const weekdayMepFallback = buildHistoricalPoints({
+        index: {},
+        mepIndex: {},
+        startDate: "2026-03-09",
+        endDate: "2026-03-09",
+        todayArt: "2026-03-09",
+        todayLatest: {
+          oficial: { value_sell: 1050, value_buy: 1010 },
+          blue: { value_sell: 1220, value_buy: 1200 },
+          lastUpdate: "2026-03-09T15:00:00-03:00",
+        },
+        todayCrypto: null,
+        todayMep: { value_sell: 1255, value_buy: 1240 },
+      });
+
+      expect(weekdayMepFallback).toEqual([
+        {
+          date: "2026-03-09",
+          oficialSell: 1050,
+          oficialBuy: 1010,
+          blueSell: 1220,
+          blueBuy: 1200,
+          cryptoSell: null,
+          cryptoBuy: null,
+          mepSell: 1255,
+          mepBuy: 1240,
+          brechaSell: ((1220 - 1050) / 1050) * 100,
+        },
+      ]);
+    });
+
     it("validates graph date ranges and handles legacy placeholders only when allowed", () => {
       expect(resolveGraphRange("n", "n", "2026-03-10", false)).toEqual({
         ok: false,
