@@ -13,7 +13,7 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 export const metadata: Metadata = {
   title: "Dólar Blue - Cotización hoy e histórico",
   description:
-    "Consultá la cotización actual e histórica del dólar oficial, dólar blue y dólar cripto en Argentina.",
+    "Consultá la cotización actual e histórica del dólar oficial, blue, MEP, CCL, tarjeta y cripto en Argentina.",
 };
 
 export const viewport: Viewport = {
