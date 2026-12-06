@@ -6,12 +6,16 @@ import {
   QUOTES_CACHE_LIFE,
   buildHistoricalIndex,
   getBluelyticsLatest,
+  getCriptoYaAllQuotes,
   getCriptoYaQuote,
+  getDolarApiDolares,
   getHistoricalIndex,
   getHistoricalRates,
   getInitialDashboardData,
   getTodayRates,
+  normalizeCriptoYaAllQuotes,
   normalizeCriptoYaQuote,
+  normalizeDolarApiDolares,
   normalizeLatestQuote,
   resolveGraphRange,
 } from "@/lib/quotes";
@@ -22,6 +26,22 @@ function jsonResponse(body: unknown, status = 200): Response {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+const SAMPLE_CRIPTOYA_ALL = {
+  binance: { ask: 1769, bid: 1768.3 },
+  belo: { ask: 1780, bid: 1760 },
+  bitsoalpha: { ask: 1768.19, bid: 1760.74 },
+  fiwind: { ask: 1775, bid: 1750 },
+  lemoncash: { ask: 1788.96, bid: 1714.01 },
+};
+
+const SAMPLE_DOLARAPI = [
+  { casa: "oficial", compra: 1010, venta: 1050 },
+  { casa: "blue", compra: 1200, venta: 1220 },
+  { casa: "bolsa", compra: 1240, venta: 1255 },
+  { casa: "contadoconliqui", compra: 1265, venta: 1280 },
+  { casa: "tarjeta", compra: 0, venta: 1365 },
+];
 
 describe("quotes data layer", () => {
   beforeEach(() => {
@@ -61,6 +81,7 @@ describe("quotes data layer", () => {
         value_buy: 1215,
       });
       expect(normalizeCriptoYaQuote({ ask: 1235 })).toBeNull();
+      expect(normalizeCriptoYaQuote({ ask: 0, bid: 1215 })).toBeNull();
       expect(
         normalizeLatestQuote({
           oficial: { value_sell: null as unknown as number, value_buy: 1010 },
@@ -73,6 +94,72 @@ describe("quotes data layer", () => {
           bid: 1215,
         })
       ).toBeNull();
+    });
+
+    it("normalizes DolarApi MEP, CCL, and Tarjeta quotes and treats zero buy as null", () => {
+      expect(normalizeDolarApiDolares(SAMPLE_DOLARAPI)).toEqual({
+        mep: { value_sell: 1255, value_buy: 1240 },
+        ccl: { value_sell: 1280, value_buy: 1265 },
+        tarjeta: { value_sell: 1365, value_buy: null },
+      });
+
+      expect(
+        normalizeDolarApiDolares([
+          null as unknown as { casa: string },
+          { casa: "bolsa", compra: 1000, venta: 0 },
+          { casa: "contadoconliqui", compra: null, venta: null },
+        ])
+      ).toEqual({
+        mep: null,
+        ccl: null,
+        tarjeta: null,
+      });
+    });
+
+    it("normalizes all 5 allowed CriptoYa exchanges and marks missing entries unavailable", () => {
+      const result = normalizeCriptoYaAllQuotes({
+        binance: { ask: 1769, bid: 1768.3 },
+        belo: { ask: 1780, bid: 1760 },
+        fiwind: { ask: 0, bid: 1750 },
+      });
+
+      expect(result).toEqual([
+        {
+          exchange: "binance",
+          label: "Binance",
+          value_sell: 1769,
+          value_buy: 1768.3,
+          available: true,
+        },
+        {
+          exchange: "belo",
+          label: "Belo",
+          value_sell: 1780,
+          value_buy: 1760,
+          available: true,
+        },
+        {
+          exchange: "bitsoalpha",
+          label: "Bitso",
+          value_sell: 0,
+          value_buy: 0,
+          available: false,
+        },
+        {
+          exchange: "fiwind",
+          label: "Fiwind",
+          value_sell: 0,
+          value_buy: 0,
+          available: false,
+        },
+        {
+          exchange: "lemoncash",
+          label: "Lemon",
+          value_sell: 0,
+          value_buy: 0,
+          available: false,
+        },
+      ]);
     });
 
     it("indexes only valid weekday entries that contain both Oficial and Blue quotes", () => {
@@ -115,7 +202,7 @@ describe("quotes data layer", () => {
   });
 
   describe("cached upstream readers", () => {
-    it("registers cacheLife and cacheTag for Bluelytics latest and evolution readers", async () => {
+    it("registers cacheLife and cacheTag for Bluelytics, DolarApi, and CriptoYa readers", async () => {
       const fetchMock = vi.fn((input: string | URL | Request) => {
         const url = String(input);
         if (url.includes("latest")) {
@@ -126,6 +213,12 @@ describe("quotes data layer", () => {
               last_update: "2026-03-10T15:00:00-03:00",
             })
           );
+        }
+        if (url.includes("dolarapi")) {
+          return Promise.resolve(jsonResponse(SAMPLE_DOLARAPI));
+        }
+        if (url.includes("criptoya.com/api/usdt/ars")) {
+          return Promise.resolve(jsonResponse(SAMPLE_CRIPTOYA_ALL));
         }
         return Promise.resolve(
           jsonResponse([
@@ -138,11 +231,20 @@ describe("quotes data layer", () => {
 
       const latest = await getBluelyticsLatest();
       const index = await getHistoricalIndex();
+      const dolarApi = await getDolarApiDolares();
+      const allCrypto = await getCriptoYaAllQuotes();
 
       expect(latest.blue.value_sell).toBe(1220);
       expect(index["2026-03-09"]?.oficial.value_sell).toBe(1050);
+      expect(dolarApi.mep?.value_sell).toBe(1255);
+      expect(allCrypto).toHaveLength(5);
       expect(cacheLife).toHaveBeenCalledWith(QUOTES_CACHE_LIFE);
       expect(cacheTag).toHaveBeenCalledWith(CACHE_TAGS.bluelyticsLatest);
+      expect(cacheTag).toHaveBeenCalledWith(CACHE_TAGS.dolarApi);
+      expect(cacheTag).toHaveBeenCalledWith(
+        CACHE_TAGS.criptoya,
+        CACHE_TAGS.criptoyaAll
+      );
       expect(cacheLife).toHaveBeenCalledWith(HISTORICAL_CACHE_LIFE);
       expect(cacheTag).toHaveBeenCalledWith(CACHE_TAGS.bluelyticsEvolution);
     });
@@ -165,6 +267,9 @@ describe("quotes data layer", () => {
       await expect(getCriptoYaQuote("../evil")).rejects.toThrow(
         "Unsupported exchange"
       );
+      await expect(getCriptoYaQuote("buenbit")).rejects.toThrow(
+        "Unsupported exchange"
+      );
 
       vi.stubGlobal(
         "fetch",
@@ -181,18 +286,20 @@ describe("quotes data layer", () => {
 
       await expect(getBluelyticsLatest()).rejects.toThrow("HTTP 503");
       await expect(getHistoricalIndex()).rejects.toThrow("HTTP 503");
+      await expect(getDolarApiDolares()).rejects.toThrow("HTTP 503");
+      await expect(getCriptoYaAllQuotes()).rejects.toThrow("HTTP 503");
     });
   });
 
   describe("shared orchestrators", () => {
-    it("loads initial dashboard data in parallel with a single Bluelytics latest request", async () => {
+    it("loads initial dashboard data in parallel with MEP/CCL/Tarjeta and 5 crypto exchanges", async () => {
       const fetchMock = vi.fn((input: string | URL | Request) => {
         const url = String(input);
         if (url.includes("latest")) {
           return Promise.resolve(
             jsonResponse({
-              oficial: { value_sell: 1050, value_buy: 1010 },
-              blue: { value_sell: 1220, value_buy: 1200 },
+              oficial: { value_sell: 1000, value_buy: 960 },
+              blue: { value_sell: 1250, value_buy: 1220 },
               last_update: "2026-03-09T15:00:00-03:00",
             })
           );
@@ -200,28 +307,52 @@ describe("quotes data layer", () => {
         if (url.includes("evolution.json")) {
           return Promise.resolve(
             jsonResponse([
-              { date: "2026-03-06", source: "Oficial", value_sell: 1040, value_buy: 1000 },
-              { date: "2026-03-06", source: "Blue", value_sell: 1210, value_buy: 1190 },
+              { date: "2026-03-06", source: "Oficial", value_sell: 1000, value_buy: 950 },
+              { date: "2026-03-06", source: "Blue", value_sell: 1200, value_buy: 1180 },
             ])
           );
         }
-        return Promise.resolve(jsonResponse({ ask: 1235, bid: 1215 }));
+        if (url.includes("dolarapi")) {
+          return Promise.resolve(jsonResponse(SAMPLE_DOLARAPI));
+        }
+        return Promise.resolve(jsonResponse(SAMPLE_CRIPTOYA_ALL));
       });
       vi.stubGlobal("fetch", fetchMock);
 
-      const initial = await getInitialDashboardData("2026-03-09");
+      const initial = await getInitialDashboardData({
+        todayArt: "2026-03-09",
+        exchange: "belo",
+      });
 
       expect(initial.todayRates).toEqual({
-        oficial: { value_sell: 1050, value_buy: 1010 },
-        blue: { value_sell: 1220, value_buy: 1200 },
-        crypto: { value_sell: 1235, value_buy: 1215 },
-        exchange: "binance",
+        oficial: { value_sell: 1000, value_buy: 960 },
+        blue: { value_sell: 1250, value_buy: 1220 },
+        crypto: { value_sell: 1780, value_buy: 1760 },
+        mep: { value_sell: 1255, value_buy: 1240 },
+        ccl: { value_sell: 1280, value_buy: 1265 },
+        tarjeta: { value_sell: 1365, value_buy: null },
+        cryptoExchanges: normalizeCriptoYaAllQuotes(SAMPLE_CRIPTOYA_ALL),
+        exchange: "belo",
         cryptoAvailable: true,
         lastUpdate: "2026-03-09T15:00:00-03:00",
       });
       expect(initial.graphPoints).toEqual([
-        { date: "2026-03-06", oficialSell: 1040, blueSell: 1210 },
-        { date: "2026-03-09", oficialSell: 1050, blueSell: 1220 },
+        {
+          date: "2026-03-06",
+          oficialSell: 1000,
+          oficialBuy: 950,
+          blueSell: 1200,
+          blueBuy: 1180,
+          brechaSell: 20,
+        },
+        {
+          date: "2026-03-09",
+          oficialSell: 1000,
+          oficialBuy: 960,
+          blueSell: 1250,
+          blueBuy: 1220,
+          brechaSell: 25,
+        },
       ]);
 
       const latestCalls = fetchMock.mock.calls.filter((call) =>
@@ -245,7 +376,7 @@ describe("quotes data layer", () => {
       expect(console.error).toHaveBeenCalled();
     });
 
-    it("preserves todayRates with cryptoAvailable false when CriptoYa and evolution fail", async () => {
+    it("preserves todayRates when DolarApi, CriptoYa, and evolution fail", async () => {
       const fetchMock = vi.fn((input: string | URL | Request) => {
         const url = String(input);
         if (url.includes("latest")) {
@@ -263,16 +394,55 @@ describe("quotes data layer", () => {
 
       const initial = await getInitialDashboardData("2026-03-09");
 
-      expect(initial.todayRates).toEqual({
-        oficial: { value_sell: 1050, value_buy: 1010 },
-        blue: { value_sell: 1220, value_buy: 1200 },
-        crypto: { value_sell: 0, value_buy: 0 },
-        exchange: "binance",
-        cryptoAvailable: false,
-        lastUpdate: "2026-03-09T15:00:00-03:00",
+      expect(initial.todayRates?.oficial).toEqual({
+        value_sell: 1050,
+        value_buy: 1010,
       });
+      expect(initial.todayRates?.mep).toBeNull();
+      expect(initial.todayRates?.ccl).toBeNull();
+      expect(initial.todayRates?.tarjeta).toBeNull();
+      expect(initial.todayRates?.cryptoAvailable).toBe(false);
+      expect(initial.todayRates?.cryptoExchanges.every((e) => !e.available)).toBe(
+        true
+      );
       expect(initial.graphPoints).toBeNull();
       expect(console.error).toHaveBeenCalled();
+    });
+
+    it("appends todayLatest when a startDate preset range includes todayArt and evolution lacks today", async () => {
+      const fetchMock = vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes("latest")) {
+          return Promise.resolve(
+            jsonResponse({
+              oficial: { value_sell: 1050, value_buy: 1010 },
+              blue: { value_sell: 1220, value_buy: 1200 },
+            })
+          );
+        }
+        return Promise.resolve(
+          jsonResponse([
+            { date: "2026-03-06", source: "Oficial", value_sell: 1040, value_buy: 1000 },
+            { date: "2026-03-06", source: "Blue", value_sell: 1210, value_buy: 1190 },
+          ])
+        );
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const historical = await getHistoricalRates({
+        startDate: "2026-03-02",
+        endDate: "2026-03-09",
+        todayArt: "2026-03-09",
+      });
+
+      expect(historical.ok).toBe(true);
+      if (historical.ok) {
+        expect(historical.data).toEqual([
+          ["Fecha", "Valor oficial", "Valor blue"],
+          ["2026-03-06", 1040, 1000, 1210, 1190, 0, 0],
+          ["2026-03-09", 1050, 1010, 1220, 1200, 0, 0],
+        ]);
+      }
     });
 
     it("returns structured failure when getTodayRates or getHistoricalRates fail upstream", async () => {

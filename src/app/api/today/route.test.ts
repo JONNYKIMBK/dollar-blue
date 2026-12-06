@@ -9,6 +9,20 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
+const SAMPLE_CRIPTOYA_ALL = {
+  binance: { ask: 1210, bid: 1190 },
+  belo: { ask: 1220, bid: 1200 },
+  bitsoalpha: { ask: 1215, bid: 1195 },
+  fiwind: { ask: 1225, bid: 1185 },
+  lemoncash: { ask: 1235, bid: 1215 },
+};
+
+const SAMPLE_DOLARAPI = [
+  { casa: "bolsa", compra: 1240, venta: 1255 },
+  { casa: "contadoconliqui", compra: 1265, venta: 1280 },
+  { casa: "tarjeta", compra: 0, venta: 1365 },
+];
+
 describe("GET /api/today", () => {
   beforeEach(() => {
     vi.spyOn(console, "error").mockImplementation(() => {});
@@ -19,7 +33,7 @@ describe("GET /api/today", () => {
     vi.restoreAllMocks();
   });
 
-  it("returns quotes, cache headers, and passes timeout signals to upstream fetches", async () => {
+  it("returns all quotes, exchange comparator, cache headers, and passes timeout signals", async () => {
     const fetchMock = vi.fn(
       (input: string | URL | Request, _init?: RequestInit) => {
         void _init;
@@ -33,7 +47,10 @@ describe("GET /api/today", () => {
             })
           );
         }
-        return Promise.resolve(jsonResponse({ ask: 1235, bid: 1215 }));
+        if (url.includes("dolarapi")) {
+          return Promise.resolve(jsonResponse(SAMPLE_DOLARAPI));
+        }
+        return Promise.resolve(jsonResponse(SAMPLE_CRIPTOYA_ALL));
       }
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -52,12 +69,52 @@ describe("GET /api/today", () => {
       oficial: { value_sell: 1050, value_buy: 1010 },
       blue: { value_sell: 1220, value_buy: 1200 },
       crypto: { value_sell: 1235, value_buy: 1215 },
+      mep: { value_sell: 1255, value_buy: 1240 },
+      ccl: { value_sell: 1280, value_buy: 1265 },
+      tarjeta: { value_sell: 1365, value_buy: null },
+      cryptoExchanges: [
+        {
+          exchange: "binance",
+          label: "Binance",
+          value_sell: 1210,
+          value_buy: 1190,
+          available: true,
+        },
+        {
+          exchange: "belo",
+          label: "Belo",
+          value_sell: 1220,
+          value_buy: 1200,
+          available: true,
+        },
+        {
+          exchange: "bitsoalpha",
+          label: "Bitso",
+          value_sell: 1215,
+          value_buy: 1195,
+          available: true,
+        },
+        {
+          exchange: "fiwind",
+          label: "Fiwind",
+          value_sell: 1225,
+          value_buy: 1185,
+          available: true,
+        },
+        {
+          exchange: "lemoncash",
+          label: "Lemon",
+          value_sell: 1235,
+          value_buy: 1215,
+          available: true,
+        },
+      ],
       exchange: "lemoncash",
       cryptoAvailable: true,
       lastUpdate: "2026-03-10T15:00:00-03:00",
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
     for (const call of fetchMock.mock.calls) {
       const init = call[1] as RequestInit | undefined;
       expect(init?.signal).toBeInstanceOf(AbortSignal);
@@ -75,7 +132,10 @@ describe("GET /api/today", () => {
           })
         );
       }
-      return Promise.resolve(jsonResponse({ ask: 1210, bid: 1190 }));
+      if (url.includes("dolarapi")) {
+        return Promise.resolve(jsonResponse(SAMPLE_DOLARAPI));
+      }
+      return Promise.resolve(jsonResponse(SAMPLE_CRIPTOYA_ALL));
     });
     vi.stubGlobal("fetch", fetchMock);
 
@@ -87,13 +147,10 @@ describe("GET /api/today", () => {
 
     expect(response.status).toBe(200);
     expect(body.exchange).toBe("binance");
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://criptoya.com/api/binance/usdt/ars/0.1",
-      expect.objectContaining({ signal: expect.any(AbortSignal) })
-    );
+    expect(body.crypto).toEqual({ value_sell: 1210, value_buy: 1190 });
   });
 
-  it("degrades gracefully with cryptoAvailable false and logs when CriptoYa fails", async () => {
+  it("degrades gracefully with cryptoAvailable false and null DolarApi rates when secondary upstreams fail", async () => {
     const fetchMock = vi.fn((input: string | URL | Request) => {
       const url = String(input);
       if (url.includes("bluelytics")) {
@@ -115,11 +172,16 @@ describe("GET /api/today", () => {
     expect(response.status).toBe(200);
     expect(body.cryptoAvailable).toBe(false);
     expect(body.crypto).toEqual({ value_sell: 0, value_buy: 0 });
+    expect(body.mep).toBeNull();
+    expect(body.ccl).toBeNull();
+    expect(body.tarjeta).toBeNull();
     expect(console.error).toHaveBeenCalled();
   });
 
   it("returns 502 without public cache header and logs when Bluelytics fails", async () => {
-    const fetchMock = vi.fn(() => Promise.resolve(new Response(null, { status: 503 })));
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(new Response(null, { status: 503 }))
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     const request = new NextRequest("http://localhost:3000/api/today");
@@ -143,7 +205,10 @@ describe("GET /api/today", () => {
           })
         );
       }
-      return Promise.resolve(jsonResponse({ ask: 1210, bid: 1190 }));
+      if (url.includes("dolarapi")) {
+        return Promise.resolve(jsonResponse(SAMPLE_DOLARAPI));
+      }
+      return Promise.resolve(jsonResponse(SAMPLE_CRIPTOYA_ALL));
     });
     vi.stubGlobal("fetch", fetchMock);
 
