@@ -316,9 +316,10 @@ export function sortCryptoExchangesBySpread(
       return 0;
     }
 
-    const spreadDiff = a.value_sell - a.value_buy - (b.value_sell - b.value_buy);
-    if (spreadDiff !== 0) {
-      return spreadDiff;
+    const spreadA = calculateCryptoSpreadPercent(a.value_sell, a.value_buy);
+    const spreadB = calculateCryptoSpreadPercent(b.value_sell, b.value_buy);
+    if (spreadA !== null && spreadB !== null && spreadA !== spreadB) {
+      return spreadA - spreadB;
     }
 
     return a.value_sell - b.value_sell;
@@ -400,6 +401,21 @@ export function calculateBrechaPercent(
     return null;
   }
   return ((blueSell - oficialSell) / oficialSell) * 100;
+}
+
+export function calculateCryptoSpreadPercent(
+  valueSell: number,
+  valueBuy: number
+): number | null {
+  if (
+    !Number.isFinite(valueSell) ||
+    !Number.isFinite(valueBuy) ||
+    valueSell <= 0 ||
+    valueBuy <= 0
+  ) {
+    return null;
+  }
+  return ((valueSell - valueBuy) / valueBuy) * 100;
 }
 
 export function formatLastUpdateArt(isoTimestamp: string | null): string | null {

@@ -5,8 +5,8 @@ import { Analytics } from "@vercel/analytics/next";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
+import { SURFACE_COLORS } from "@/lib/layout";
 import theme from "@/theme";
-import Links from "./components/links/links";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#212121",
+  themeColor: SURFACE_COLORS.pageBg,
 };
 
 export default function RootLayout({
@@ -32,7 +32,6 @@ export default function RootLayout({
         <AppRouterCacheProvider>
           <ThemeProvider theme={theme}>
             <CssBaseline />
-            <Links />
             {children}
           </ThemeProvider>
         </AppRouterCacheProvider>

@@ -5,16 +5,19 @@ test.describe("Dólar Blue dashboard", () => {
   test("renders initial quotes for all 6 dollar types and 5-exchange comparator", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
 
     await expect(
       page.getByRole("heading", { name: "Cotización del dólar", level: 1 })
     ).toBeVisible();
 
-    const quotesTable = page.getByRole("table", {
+    await expect(page.locator("#crypto-exchange-select")).toHaveCount(0);
+
+    const quotesRegion = page.getByRole("region", {
       name: "Cotizaciones de hoy en pesos argentinos",
     });
-    await expect(quotesTable).toBeVisible();
+    await expect(quotesRegion).toBeVisible();
 
     for (const label of [
       "Oficial",
@@ -25,21 +28,30 @@ test.describe("Dólar Blue dashboard", () => {
       "Tarjeta",
     ]) {
       await expect(
-        quotesTable.getByRole("columnheader", { name: label, exact: true })
+        quotesRegion.getByRole("heading", { name: label, level: 3, exact: true })
       ).toBeVisible();
     }
 
-    await expect(quotesTable).toContainText("1.050,00");
-    await expect(quotesTable).toContainText("1.220,00");
-    await expect(quotesTable).toContainText("1.210,00");
-    await expect(quotesTable).toContainText("1.255,00");
-    await expect(quotesTable).toContainText("1.280,00");
-    await expect(quotesTable).toContainText("1.365,00");
+    await expect(quotesRegion).toContainText("1.050,00");
+    await expect(quotesRegion).toContainText("1.220,00");
+    await expect(quotesRegion).toContainText("1.210,00");
+    await expect(quotesRegion).toContainText("1.255,00");
+    await expect(quotesRegion).toContainText("1.280,00");
+    await expect(quotesRegion).toContainText("1.365,00");
 
     const comparatorTable = page.getByRole("table", {
       name: "Comparador de exchanges cripto USDT a ARS",
     });
     await expect(comparatorTable).toBeVisible();
+
+    for (const header of ["Exchange", "Venta", "Compra", "Spread (%)"]) {
+      await expect(
+        comparatorTable.getByRole("columnheader", { name: header, exact: true })
+      ).toBeVisible();
+    }
+
+    await expect(comparatorTable).toContainText("1.210,00");
+    await expect(comparatorTable).toContainText("1,68%");
 
     for (const exchange of ["Binance", "Belo", "Bitso", "Fiwind", "Lemon"]) {
       await expect(
@@ -52,15 +64,22 @@ test.describe("Dólar Blue dashboard", () => {
       .click();
 
     await expect(page).toHaveURL(/[?&]exchange=lemoncash/);
-    await expect(quotesTable).toContainText("1.235,00");
+    await expect(quotesRegion).toContainText("1.235,00");
+
+    const beloRow = comparatorTable.locator("tbody tr", { hasText: "Belo" });
+    await beloRow.locator("td").last().click();
+
+    await expect(page).toHaveURL(/[?&]exchange=belo/);
+    await expect(quotesRegion).toContainText("1.220,00");
   });
 
   test("converts bidirectionally with decimal comma and resets amount", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
 
-    const quotesTable = page.getByRole("table", {
+    const quotesRegion = page.getByRole("region", {
       name: "Cotizaciones de hoy en pesos argentinos",
     });
     const amountInput = page.locator("#conversion-amount");
@@ -68,22 +87,25 @@ test.describe("Dólar Blue dashboard", () => {
     await expect(amountInput).toHaveValue("1");
     await amountInput.fill("2,5");
 
-    await expect(quotesTable).toContainText("2.625,00");
-    await expect(quotesTable).toContainText("3.050,00");
+    await expect(quotesRegion).toContainText("2.625,00");
+    await expect(quotesRegion).toContainText("3.050,00");
+
+    await amountInput.fill("1000");
+    await expect(quotesRegion).toContainText("1.220.000,00");
 
     await page.getByRole("button", { name: "Restablecer 1 USD" }).click();
     await expect(amountInput).toHaveValue("1");
-    await expect(quotesTable).toContainText("1.220,00");
+    await expect(quotesRegion).toContainText("1.220,00");
 
     await page.getByRole("button", { name: "ARS → USD" }).click();
     await expect(page).toHaveURL(/[?&]dir=ars-to-usd/);
     await expect(amountInput).toHaveValue("1000");
 
-    const arsTable = page.getByRole("table", {
+    const arsRegion = page.getByRole("region", {
       name: "Conversión de pesos argentinos a dólares",
     });
     await amountInput.fill("1220,0");
-    await expect(arsTable).toContainText("US$\u00A01,00");
+    await expect(arsRegion).toContainText("US$\u00A01,00");
 
     await page.getByRole("button", { name: "USD → ARS" }).click();
     await expect(page).not.toHaveURL(/[?&]dir=/);
@@ -92,6 +114,7 @@ test.describe("Dólar Blue dashboard", () => {
   test("updates Recharts presets, series, and syncs URL query params", async ({
     page,
   }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
 
     const chartRegion = page.getByRole("img", {
@@ -145,6 +168,32 @@ test.describe("Dólar Blue dashboard", () => {
     await expect(page).not.toHaveURL(/[?&]series=/);
   });
 
+  test("preserves compact mobile layout without horizontal overflow and passes axe audit", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+
+    const mobileTable = page.getByRole("table", {
+      name: "Cotizaciones de hoy en pesos argentinos",
+    });
+    await expect(mobileTable).toBeVisible();
+    await expect(mobileTable).toContainText("1.220,00");
+
+    const hasHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(hasHorizontalOverflow).toBe(false);
+
+    const accessibilityScanResults = await new AxeBuilder({ page }).analyze();
+    const blockingViolations = accessibilityScanResults.violations.filter(
+      (violation) =>
+        violation.impact === "critical" || violation.impact === "serious"
+    );
+
+    expect(blockingViolations).toEqual([]);
+  });
+
   test("passes axe accessibility audit without critical or serious violations and serves /api/health", async ({
     page,
     request,
@@ -158,6 +207,7 @@ test.describe("Dólar Blue dashboard", () => {
     expect(healthBody.status).toBe("ok");
     expect(Number.isNaN(Date.parse(healthBody.timestamp))).toBe(false);
 
+    await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/");
     await expect(
       page.getByRole("heading", { name: "Cotización del dólar", level: 1 })

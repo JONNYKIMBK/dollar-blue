@@ -2,39 +2,37 @@
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: 24px;
-  padding: 8px 0;
-}
-
-@media (min-width: 600px) {
-  .nav {
-    gap: 32px;
-  }
+  gap: 10px;
+  padding: 0;
 }
 
 .link {
-  color: inherit;
+  color: #c8ced8;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: 4px;
-  padding: 4px;
-  transition: color 150ms ease, transform 150ms ease;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(255, 255, 255, 0.03);
+  transition: color 150ms ease, background-color 150ms ease, transform 150ms ease;
 }
 
 .link:hover {
   color: #6ea8fe;
+  background-color: rgba(110, 168, 254, 0.1);
   transform: translateY(-1px);
 }
 
 .link:focus-visible {
   outline: 2px solid #6ea8fe;
-  outline-offset: 4px;
+  outline-offset: 3px;
 }
 
 .icon {
-  width: 40px;
-  height: 40px;
+  width: 19px;
+  height: 19px;
   display: block;
 }
 

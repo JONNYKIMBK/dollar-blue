@@ -2,6 +2,8 @@
 
 import { Box, Button, Typography } from "@mui/material";
 import { useEffect } from "react";
+import { SURFACE_COLORS } from "@/lib/layout";
+import Links from "./components/links/links";
 
 interface ErrorPageProps {
   error: unknown;
@@ -35,19 +37,22 @@ export default function ErrorPage({ error, reset }: ErrorPageProps) {
         px: 2,
         py: 6,
         display: "flex",
+        flexDirection: "column",
         alignItems: "center",
         justifyContent: "center",
+        gap: 3,
       }}
     >
+      <Links />
       <Box
         role="alert"
         sx={{
           width: "100%",
           maxWidth: 480,
           p: 4,
-          borderRadius: 2,
-          border: "1px solid rgba(255, 255, 255, 0.14)",
-          backgroundColor: "rgba(255, 255, 255, 0.03)",
+          borderRadius: 3,
+          border: `1px solid ${SURFACE_COLORS.border}`,
+          backgroundColor: SURFACE_COLORS.cardBg,
           textAlign: "center",
         }}
       >
