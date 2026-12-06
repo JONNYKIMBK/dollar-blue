@@ -7,8 +7,32 @@ import { Box } from "@mui/material";
 import Link from "next/link";
 
 const iconSx = {
-  marginRight: 3,
   fontSize: 40,
+  display: "block",
+};
+
+const linkSx = {
+  color: "inherit",
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  borderRadius: 1,
+  padding: 0.5,
+  transition: "color 150ms ease, transform 150ms ease",
+  "&:hover": {
+    color: "#6ea8fe",
+    transform: "translateY(-1px)",
+  },
+  "&:focus-visible": {
+    outline: "2px solid #6ea8fe",
+    outlineOffset: "4px",
+  },
+  "@media (prefers-reduced-motion: reduce)": {
+    transition: "none",
+    "&:hover": {
+      transform: "none",
+    },
+  },
 };
 
 const links = [
@@ -36,20 +60,24 @@ export default function Links() {
       aria-label="Enlaces externos"
       sx={{
         display: "flex",
-        justifyContent: { xs: "space-evenly", sm: "center" },
+        justifyContent: "center",
+        alignItems: "center",
+        gap: { xs: 3, sm: 4 },
+        py: 1,
       }}
     >
       {links.map(({ label, route, icon }) => (
-        <Link
+        <Box
           key={label}
+          component={Link}
           href={route}
           target="_blank"
           rel="noopener noreferrer"
           aria-label={label}
-          style={{ color: "inherit" }}
+          sx={linkSx}
         >
           {icon}
-        </Link>
+        </Box>
       ))}
     </Box>
   );

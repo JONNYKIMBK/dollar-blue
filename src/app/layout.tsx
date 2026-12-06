@@ -7,9 +7,9 @@ import type { Metadata, Viewport } from "next";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "Dollar blue - Kim",
+  title: "Dólar Blue - Cotización hoy e histórico",
   description:
-    'Application to see the changes of the official dollar and "blue" in Argentina',
+    "Consultá la cotización actual e histórica del dólar oficial, dólar blue y dólar cripto en Argentina.",
 };
 
 export const viewport: Viewport = {
@@ -22,7 +22,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="es">
+    <html lang="es-AR">
       <body className={inter.className}>
         <Links />
         {children}

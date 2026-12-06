@@ -4,13 +4,19 @@ import {
   type BluelyticsLatestResponse,
   type CriptoYaResponse,
   type EvolutionEntry,
+  UPSTREAM_TIMEOUT_MS,
+  formatArtDate,
   formatUtcDate,
   isValidIsoDate,
   isWeekdayUtc,
+  logApiError,
   parseUtcDate,
+  serializeError,
 } from "@/lib/currency";
 
 type DataRow = [string, number, number, number, number, number, number];
+
+const GRAPH_CACHE_CONTROL = "public, s-maxage=300, stale-while-revalidate=600";
 
 export async function GET(
   _request: NextRequest,
@@ -36,9 +42,9 @@ export async function GET(
     );
   }
 
+  const todayArt = formatArtDate(new Date());
   const startDate = rawStart && rawStart !== "n" ? rawStart : undefined;
-  const endDate =
-    rawEnd && rawEnd !== "n" ? rawEnd : formatUtcDate(new Date());
+  const endDate = rawEnd && rawEnd !== "n" ? rawEnd : todayArt;
 
   if (startDate && startDate > endDate) {
     return NextResponse.json(
@@ -49,33 +55,62 @@ export async function GET(
 
   const exchange =
     rawExchange && ALLOWED_EXCHANGES.has(rawExchange) ? rawExchange : undefined;
+  const isEndToday = endDate === todayArt;
 
   try {
     const historicPromise = fetch(
       "https://api.bluelytics.com.ar/v2/evolution.json",
-      { next: { revalidate: 300 } }
+      {
+        next: { revalidate: 300 },
+        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      }
     );
 
-    const todayPromise = startDate
-      ? null
-      : fetch("https://api.bluelytics.com.ar/v2/latest", {
-          next: { revalidate: 60 },
-        });
+    const todayPromise =
+      !startDate && isEndToday
+        ? fetch("https://api.bluelytics.com.ar/v2/latest", {
+            next: { revalidate: 60 },
+            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+          })
+        : Promise.resolve(null);
 
     const criptoPromise =
-      !startDate && exchange
+      !startDate && isEndToday && exchange
         ? fetch(`https://criptoya.com/api/${exchange}/usdt/ars/0.1`, {
             next: { revalidate: 60 },
+            signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
           })
-        : null;
+        : Promise.resolve(null);
 
-    const [historicRes, todayRes, criptoRes] = await Promise.all([
-      historicPromise,
-      todayPromise,
-      criptoPromise,
-    ]);
+    const [historicResult, todayResult, criptoResult] =
+      await Promise.allSettled([historicPromise, todayPromise, criptoPromise]);
 
-    if (!historicRes.ok || (todayRes && !todayRes.ok)) {
+    const historicRes =
+      historicResult.status === "fulfilled" ? historicResult.value : null;
+    const todayRes =
+      todayResult.status === "fulfilled" ? todayResult.value : null;
+    const criptoRes =
+      criptoResult.status === "fulfilled" ? criptoResult.value : null;
+
+    if (
+      !historicRes ||
+      !historicRes.ok ||
+      (!startDate && isEndToday && (!todayRes || !todayRes.ok))
+    ) {
+      logApiError("/api/graph", "Failed to fetch Bluelytics historical data", {
+        startDate: startDate ?? null,
+        endDate,
+        historicStatus: historicRes?.status ?? null,
+        historicError:
+          historicResult.status === "rejected"
+            ? serializeError(historicResult.reason)
+            : undefined,
+        todayStatus: todayRes?.status ?? null,
+        todayError:
+          todayResult.status === "rejected"
+            ? serializeError(todayResult.reason)
+            : undefined,
+      });
       return NextResponse.json(
         { error: "No se pudo obtener el histórico de cotizaciones." },
         { status: 502 }
@@ -91,9 +126,22 @@ export async function GET(
     if (criptoRes && criptoRes.ok) {
       try {
         todayCriptoValue = (await criptoRes.json()) as CriptoYaResponse;
-      } catch {
+      } catch (error) {
+        logApiError("/api/graph", "Failed to parse CriptoYa response", {
+          exchange,
+          error: serializeError(error),
+        });
         todayCriptoValue = null;
       }
+    } else if (!startDate && isEndToday && exchange) {
+      logApiError("/api/graph", "Failed to fetch CriptoYa quotes", {
+        exchange,
+        status: criptoRes?.status ?? null,
+        error:
+          criptoResult.status === "rejected"
+            ? serializeError(criptoResult.reason)
+            : undefined,
+      });
     }
 
     const historicByDate = new Map<
@@ -142,26 +190,37 @@ export async function GET(
         }
       }
     } else {
-      const now = new Date();
-      const todayStr = formatUtcDate(now);
-
-      if (todayValue?.oficial && todayValue?.blue) {
-        rows.push([
-          todayStr,
-          todayValue.oficial.value_sell,
-          todayValue.oficial.value_buy,
-          todayValue.blue.value_sell,
-          todayValue.blue.value_buy,
-          Number(todayCriptoValue?.ask ?? 0) || 0,
-          Number(todayCriptoValue?.bid ?? 0) || 0,
-        ]);
-      }
-
-      const cursor = new Date(
-        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
-      );
+      const cursor = parseUtcDate(endDate);
       let weekdaysFound = 0;
       let iterations = 0;
+
+      if (isEndToday) {
+        if (todayValue?.oficial && todayValue?.blue) {
+          rows.push([
+            todayArt,
+            todayValue.oficial.value_sell,
+            todayValue.oficial.value_buy,
+            todayValue.blue.value_sell,
+            todayValue.blue.value_buy,
+            Number(todayCriptoValue?.ask ?? 0) || 0,
+            Number(todayCriptoValue?.bid ?? 0) || 0,
+          ]);
+        }
+      } else if (isWeekdayUtc(cursor)) {
+        weekdaysFound++;
+        const dayQuotes = historicByDate.get(endDate);
+        if (dayQuotes?.Oficial && dayQuotes?.Blue) {
+          rows.push([
+            endDate,
+            dayQuotes.Oficial.value_sell,
+            dayQuotes.Oficial.value_buy,
+            dayQuotes.Blue.value_sell,
+            dayQuotes.Blue.value_buy,
+            0,
+            0,
+          ]);
+        }
+      }
 
       while (weekdaysFound < 30 && iterations < 90) {
         cursor.setUTCDate(cursor.getUTCDate() - 1);
@@ -186,6 +245,8 @@ export async function GET(
           ]);
         }
       }
+
+      rows.reverse();
     }
 
     const data: (string[] | DataRow)[] = [
@@ -193,8 +254,25 @@ export async function GET(
       ...rows,
     ];
 
-    return NextResponse.json({ data });
-  } catch {
+    return NextResponse.json(
+      { data },
+      {
+        headers: {
+          "Cache-Control": GRAPH_CACHE_CONTROL,
+        },
+      }
+    );
+  } catch (error) {
+    logApiError(
+      "/api/graph",
+      "Unexpected error while processing historical graph",
+      {
+        startDate: startDate ?? null,
+        endDate,
+        exchange: exchange ?? null,
+        error: serializeError(error),
+      }
+    );
     return NextResponse.json(
       { error: "Error inesperado al procesar el gráfico histórico." },
       { status: 502 }
