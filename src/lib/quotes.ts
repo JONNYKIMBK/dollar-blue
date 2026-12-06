@@ -501,7 +501,8 @@ export function buildHistoricalPoints(params: {
         : null);
 
     const cryptoQuote =
-      isToday && hasLiveCrypto && todayCrypto
+      cryptoIndex[day] ??
+      (isToday && hasLiveCrypto && todayCrypto
         ? {
             value_sell: todayCrypto.value_sell,
             value_buy:
@@ -510,7 +511,7 @@ export function buildHistoricalPoints(params: {
                 ? todayCrypto.value_buy
                 : null,
           }
-        : (cryptoIndex[day] ?? null);
+        : null);
 
     const mepQuote =
       mepIndex[day] ??
