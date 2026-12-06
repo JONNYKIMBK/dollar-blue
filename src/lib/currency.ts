@@ -2,23 +2,62 @@ export const ARGENTINA_TIME_ZONE = "America/Argentina/Buenos_Aires";
 
 export const UPSTREAM_TIMEOUT_MS = 5000;
 
-export const ALLOWED_EXCHANGES = new Set([
-  "binance",
-  "lemoncash",
-  "bitsoalpha",
-  "belo",
-  "buenbit",
-]);
+export const CRYPTO_EXCHANGES = [
+  { id: "binance", label: "Binance" },
+  { id: "belo", label: "Belo" },
+  { id: "bitsoalpha", label: "Bitso" },
+  { id: "fiwind", label: "Fiwind" },
+  { id: "lemoncash", label: "Lemon" },
+] as const;
+
+export type CryptoExchangeId = (typeof CRYPTO_EXCHANGES)[number]["id"];
+
+export const ALLOWED_EXCHANGES: ReadonlySet<string> = new Set(
+  CRYPTO_EXCHANGES.map((exchange) => exchange.id)
+);
+
+export const GRAPH_RANGE_PRESETS = [
+  { id: "7d", label: "7D" },
+  { id: "30d", label: "30D" },
+  { id: "90d", label: "90D" },
+  { id: "1y", label: "1A" },
+  { id: "all", label: "Todo" },
+] as const;
+
+export type GraphRangePreset = (typeof GRAPH_RANGE_PRESETS)[number]["id"];
+
+export type GraphSeries = "sell" | "buy" | "brecha";
+
+export type ConversionDirection = "usd-to-ars" | "ars-to-usd";
 
 export interface BluelyticsQuote {
   value_sell: number;
   value_buy: number;
 }
 
+export interface QuoteRate {
+  value_sell: number;
+  value_buy: number | null;
+}
+
 export interface BluelyticsLatestResponse {
   oficial?: BluelyticsQuote;
   blue?: BluelyticsQuote;
   last_update?: string;
+}
+
+export interface DolarApiEntry {
+  casa?: string;
+  nombre?: string;
+  compra?: number | null;
+  venta?: number | null;
+  fechaActualizacion?: string;
+}
+
+export interface DolarApiRates {
+  mep: QuoteRate | null;
+  ccl: QuoteRate | null;
+  tarjeta: QuoteRate | null;
 }
 
 export interface EvolutionEntry {
@@ -33,11 +72,32 @@ export interface CriptoYaResponse {
   bid?: number;
 }
 
+export type CriptoYaAllResponse = Record<string, CriptoYaResponse>;
+
+export interface CryptoExchangeQuote {
+  exchange: CryptoExchangeId;
+  label: string;
+  value_sell: number;
+  value_buy: number;
+  available: boolean;
+}
+
+export interface CryptoExchangeHighlights {
+  bestSell: number | null;
+  bestBuy: number | null;
+  bestSellExchanges: CryptoExchangeId[];
+  bestBuyExchanges: CryptoExchangeId[];
+}
+
 export interface TodayRates {
   oficial: BluelyticsQuote;
   blue: BluelyticsQuote;
   crypto: BluelyticsQuote;
-  exchange: string;
+  mep: QuoteRate | null;
+  ccl: QuoteRate | null;
+  tarjeta: QuoteRate | null;
+  cryptoExchanges: CryptoExchangeQuote[];
+  exchange: CryptoExchangeId;
   cryptoAvailable: boolean;
   lastUpdate: string | null;
 }
@@ -57,19 +117,34 @@ export type GraphTableRow = string[] | GraphDataRow;
 export interface GraphPoint {
   date: string;
   oficialSell: number;
+  oficialBuy: number;
   blueSell: number;
+  blueBuy: number;
+  brechaSell: number | null;
 }
 
 export function mapGraphTableToPoints(rows: GraphTableRow[]): GraphPoint[] {
-  return rows.slice(1).map((row) => ({
-    date: String(row[0]),
-    oficialSell: Number(row[1]),
-    blueSell: Number(row[3]),
-  }));
+  return rows.slice(1).map((row) => {
+    const oficialSell = Number(row[1]);
+    const oficialBuy = Number(row[2]);
+    const blueSell = Number(row[3]);
+    const blueBuy = Number(row[4]);
+
+    return {
+      date: String(row[0]),
+      oficialSell,
+      oficialBuy,
+      blueSell,
+      blueBuy,
+      brechaSell: calculateBrechaPercent(oficialSell, blueSell),
+    };
+  });
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const USD_AMOUNT_INPUT_RE = /^\d*[.,]?\d*$/;
+
+const EARLIEST_HISTORICAL_DATE = "2011-01-01";
 
 const artDateFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: ARGENTINA_TIME_ZONE,
@@ -88,11 +163,143 @@ const artDateTimeFormatter = new Intl.DateTimeFormat("es-AR", {
   hour12: false,
 });
 
-export function resolveExchange(raw: string | null | undefined): string {
+export function resolveExchange(
+  raw: string | null | undefined
+): CryptoExchangeId {
   if (raw && ALLOWED_EXCHANGES.has(raw)) {
-    return raw;
+    return raw as CryptoExchangeId;
   }
   return "binance";
+}
+
+export function getExchangeLabel(exchange: string): string {
+  const match = CRYPTO_EXCHANGES.find((item) => item.id === exchange);
+  return match ? match.label : exchange;
+}
+
+export function resolveConversionDirection(
+  raw: string | null | undefined
+): ConversionDirection {
+  return raw === "ars-to-usd" ? "ars-to-usd" : "usd-to-ars";
+}
+
+export function resolveGraphSeries(
+  raw: string | null | undefined
+): GraphSeries {
+  if (raw === "buy" || raw === "brecha") {
+    return raw;
+  }
+  return "sell";
+}
+
+export function resolveGraphRangePreset(
+  raw: string | null | undefined
+): GraphRangePreset | null {
+  if (
+    raw === "7d" ||
+    raw === "30d" ||
+    raw === "90d" ||
+    raw === "1y" ||
+    raw === "all"
+  ) {
+    return raw;
+  }
+  return null;
+}
+
+export function computePresetDateRange(
+  preset: GraphRangePreset,
+  todayArt: string
+): { startDate: string; endDate: string } {
+  if (preset === "all") {
+    return { startDate: EARLIEST_HISTORICAL_DATE, endDate: todayArt };
+  }
+
+  const start = parseUtcDate(todayArt);
+  if (preset === "7d") {
+    start.setUTCDate(start.getUTCDate() - 7);
+  } else if (preset === "30d") {
+    start.setUTCDate(start.getUTCDate() - 30);
+  } else if (preset === "90d") {
+    start.setUTCDate(start.getUTCDate() - 90);
+  } else if (preset === "1y") {
+    start.setUTCFullYear(start.getUTCFullYear() - 1);
+  }
+
+  return {
+    startDate: formatUtcDate(start),
+    endDate: todayArt,
+  };
+}
+
+export function convertAmount(
+  amount: number,
+  unitPriceArs: number,
+  direction: ConversionDirection
+): number | null {
+  if (
+    !Number.isFinite(amount) ||
+    amount < 0 ||
+    !Number.isFinite(unitPriceArs) ||
+    unitPriceArs <= 0
+  ) {
+    return null;
+  }
+
+  if (direction === "ars-to-usd") {
+    return amount / unitPriceArs;
+  }
+  return amount * unitPriceArs;
+}
+
+export function findBestCryptoExchanges(
+  exchanges: CryptoExchangeQuote[]
+): CryptoExchangeHighlights {
+  let bestSell: number | null = null;
+  let bestBuy: number | null = null;
+  let bestSellExchanges: CryptoExchangeId[] = [];
+  let bestBuyExchanges: CryptoExchangeId[] = [];
+
+  for (const item of exchanges) {
+    if (!item.available) {
+      continue;
+    }
+
+    if (Number.isFinite(item.value_sell) && item.value_sell > 0) {
+      if (bestSell === null || item.value_sell < bestSell) {
+        bestSell = item.value_sell;
+        bestSellExchanges = [item.exchange];
+      } else if (item.value_sell === bestSell) {
+        bestSellExchanges.push(item.exchange);
+      }
+    }
+
+    if (Number.isFinite(item.value_buy) && item.value_buy > 0) {
+      if (bestBuy === null || item.value_buy > bestBuy) {
+        bestBuy = item.value_buy;
+        bestBuyExchanges = [item.exchange];
+      } else if (item.value_buy === bestBuy) {
+        bestBuyExchanges.push(item.exchange);
+      }
+    }
+  }
+
+  return {
+    bestSell,
+    bestBuy,
+    bestSellExchanges,
+    bestBuyExchanges,
+  };
+}
+
+export function createUnavailableCryptoExchanges(): CryptoExchangeQuote[] {
+  return CRYPTO_EXCHANGES.map((item) => ({
+    exchange: item.id,
+    label: item.label,
+    value_sell: 0,
+    value_buy: 0,
+    available: false,
+  }));
 }
 
 export function formatUtcDate(date: Date): string {
