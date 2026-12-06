@@ -13,29 +13,18 @@ import {
 } from "@mui/material";
 import { useEffect, useState } from "react";
 import {
+  type TodayRates,
   calculateBrechaPercent,
   formatLastUpdateArt,
   isValidUsdAmountInput,
   parseUsdAmountInput,
 } from "@/lib/currency";
 
-interface QuotePair {
-  value_sell: number;
-  value_buy: number;
-}
-
-interface TodayRates {
-  oficial: QuotePair;
-  blue: QuotePair;
-  crypto: QuotePair;
-  cryptoAvailable: boolean;
-  lastUpdate: string | null;
-}
-
 const INITIAL_RATES: TodayRates = {
   oficial: { value_sell: 0, value_buy: 0 },
   blue: { value_sell: 0, value_buy: 0 },
   crypto: { value_sell: 0, value_buy: 0 },
+  exchange: "binance",
   cryptoAvailable: true,
   lastUpdate: null,
 };
@@ -71,15 +60,20 @@ function formatCurrencyCell(
   if (multiplier === null) {
     return "—";
   }
-  return `$ ${arsFormatter.format(unitPrice * multiplier)}`;
+  return `$\u00A0${arsFormatter.format(unitPrice * multiplier)}`;
 }
 
-export default function Today() {
-  const [rates, setRates] = useState<TodayRates>(INITIAL_RATES);
-  const [exchange, setExchange] = useState("binance");
+interface TodayProps {
+  initialData?: TodayRates;
+}
+
+export default function Today({ initialData }: TodayProps) {
+  const [rates, setRates] = useState<TodayRates>(initialData ?? INITIAL_RATES);
+  const [exchange, setExchange] = useState(initialData?.exchange ?? "binance");
   const [amountInput, setAmountInput] = useState("1");
-  const [loading, setLoading] = useState(true);
-  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loading, setLoading] = useState(!initialData);
+  const [hasLoaded, setHasLoaded] = useState(Boolean(initialData));
+  const [shouldFetch, setShouldFetch] = useState(!initialData);
   const [error, setError] = useState("");
   const [retryCount, setRetryCount] = useState(0);
 
@@ -87,6 +81,7 @@ export default function Today() {
 
   const handleExchangeChange = (event: SelectChangeEvent) => {
     setExchange(event.target.value);
+    setShouldFetch(true);
   };
 
   const handleAmountChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -97,10 +92,15 @@ export default function Today() {
   };
 
   const handleRetry = () => {
+    setShouldFetch(true);
     setRetryCount((count) => count + 1);
   };
 
   useEffect(() => {
+    if (!shouldFetch) {
+      return;
+    }
+
     const controller = new AbortController();
 
     const getTodayValue = async () => {
@@ -122,6 +122,7 @@ export default function Today() {
           oficial: data.oficial,
           blue: data.blue,
           crypto: data.crypto,
+          exchange: data.exchange ?? exchange,
           cryptoAvailable: data.cryptoAvailable ?? true,
           lastUpdate: data.lastUpdate ?? null,
         });
@@ -141,7 +142,7 @@ export default function Today() {
     getTodayValue();
 
     return () => controller.abort();
-  }, [exchange, retryCount]);
+  }, [exchange, retryCount, shouldFetch]);
 
   const isBaseLoading = loading && !hasLoaded;
   const baseAvailable = hasLoaded;
@@ -205,18 +206,12 @@ export default function Today() {
               value={amountInput}
               onChange={handleAmountChange}
               inputProps={{ inputMode: "decimal" }}
-              InputLabelProps={{
-                shrink: true,
-                style: { color: "white" },
-              }}
+              InputLabelProps={{ shrink: true }}
               sx={{
                 width: 120,
                 "& input": {
-                  color: "white",
                   fontVariantNumeric: "tabular-nums",
                 },
-                "& fieldset": { borderColor: "white" },
-                "&:hover fieldset": { borderColor: "#d1d5db" },
               }}
             />
             <Button
@@ -230,28 +225,31 @@ export default function Today() {
         </Box>
 
         <Box sx={{ width: { xs: "100%", sm: "auto" }, maxWidth: 520 }}>
-          <Box
-            component="table"
-            aria-label="Cotizaciones de hoy en pesos argentinos"
-            sx={{
-              width: "100%",
-              borderCollapse: "collapse",
-              fontVariantNumeric: "tabular-nums",
-              "& th, & td": {
-                px: { xs: 1, sm: 2 },
-                py: 0.75,
-                textAlign: "right",
-              },
-              "& tbody th": {
-                textAlign: "left",
-                fontWeight: 500,
-              },
-              "& thead th": {
-                fontWeight: 600,
-                borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
-              },
-            }}
-          >
+          <Box sx={{ overflowX: "auto", width: "100%" }}>
+            <Box
+              component="table"
+              aria-label="Cotizaciones de hoy en pesos argentinos"
+              sx={{
+                width: "100%",
+                borderCollapse: "collapse",
+                fontVariantNumeric: "tabular-nums",
+                fontSize: { xs: "0.875rem", sm: "1rem" },
+                "& th, & td": {
+                  px: { xs: 0.75, sm: 2 },
+                  py: 0.75,
+                  textAlign: "right",
+                  whiteSpace: "nowrap",
+                },
+                "& tbody th": {
+                  textAlign: "left",
+                  fontWeight: 500,
+                },
+                "& thead th": {
+                  fontWeight: 600,
+                  borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
+                },
+              }}
+            >
             <thead>
               <tr>
                 <th scope="col" aria-label="Operación" />
@@ -322,6 +320,7 @@ export default function Today() {
                 </td>
               </tr>
             </tbody>
+            </Box>
           </Box>
 
           <Box
@@ -337,27 +336,13 @@ export default function Today() {
               Exchange cripto
             </Typography>
             <FormControl size="small" sx={{ minWidth: 140 }}>
-              <InputLabel
-                id="crypto-exchange-label"
-                sx={{ color: "white", "&.Mui-focused": { color: "white" } }}
-              >
-                Exchange
-              </InputLabel>
+              <InputLabel id="crypto-exchange-label">Exchange</InputLabel>
               <Select
                 labelId="crypto-exchange-label"
                 id="crypto-exchange-select"
                 label="Exchange"
                 value={exchange}
                 onChange={handleExchangeChange}
-                sx={{
-                  color: "white",
-                  "& .MuiOutlinedInput-notchedOutline": {
-                    borderColor: "white",
-                  },
-                  "& .MuiSvgIcon-root": {
-                    color: "white",
-                  },
-                }}
               >
                 <MenuItem value="binance">Binance</MenuItem>
                 <MenuItem value="lemoncash">Lemon</MenuItem>
@@ -374,7 +359,7 @@ export default function Today() {
               display: "flex",
               flexDirection: "column",
               gap: 0.5,
-              color: "#d1d5db",
+              color: "text.secondary",
               fontVariantNumeric: "tabular-nums",
             }}
           >
@@ -404,22 +389,10 @@ export default function Today() {
                 gap: 1.5,
               }}
             >
-              <Typography variant="body2" sx={{ color: "#ff6b6b" }}>
+              <Typography variant="body2" color="error">
                 {error}
               </Typography>
-              <Button
-                variant="outlined"
-                size="small"
-                onClick={handleRetry}
-                sx={{
-                  color: "white",
-                  borderColor: "white",
-                  "&:hover": {
-                    borderColor: "#6ea8fe",
-                    color: "#6ea8fe",
-                  },
-                }}
-              >
+              <Button variant="outlined" size="small" onClick={handleRetry}>
                 Reintentar
               </Button>
             </Box>

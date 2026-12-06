@@ -3,15 +3,12 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Chart } from "react-google-charts";
 import { Box, Button, TextField, Typography } from "@mui/material";
-import { formatArtDate } from "@/lib/currency";
-
-type ApiDataRow = [string, number, number, number, number, number?, number?];
-
-interface DataRow {
-  date: string;
-  value1: number;
-  value2: number;
-}
+import {
+  type GraphPoint,
+  type GraphTableRow,
+  formatArtDate,
+  mapGraphTableToPoints,
+} from "@/lib/currency";
 
 const CHART_HEIGHT = 400;
 
@@ -19,7 +16,7 @@ function parseLocalMidday(dateStr: string): Date {
   return new Date(`${dateStr}T12:00:00`);
 }
 
-function generateTicks(rows: DataRow[], maxTicks: number): Date[] {
+function generateTicks(rows: GraphPoint[], maxTicks: number): Date[] {
   if (rows.length === 0) {
     return [];
   }
@@ -63,11 +60,16 @@ const subscribeNoop = () => () => {};
 const getArtTodaySnapshot = () => formatArtDate();
 const getEmptySnapshot = () => "";
 
-export default function Graph() {
-  const [data, setData] = useState<DataRow[]>([]);
+interface GraphProps {
+  initialData?: GraphPoint[];
+}
+
+export default function Graph({ initialData }: GraphProps) {
+  const [data, setData] = useState<GraphPoint[]>(initialData ?? []);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialData);
+  const [shouldFetch, setShouldFetch] = useState(!initialData);
   const [fetchError, setFetchError] = useState("");
   const [retryCount, setRetryCount] = useState(0);
 
@@ -86,10 +88,12 @@ export default function Graph() {
     event: React.ChangeEvent<HTMLInputElement>
   ) => {
     setStartDate(event.target.value);
+    setShouldFetch(true);
   };
 
   const handleEndDateChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     setEndDate(event.target.value);
+    setShouldFetch(true);
   };
 
   const handleReset = () => {
@@ -97,17 +101,21 @@ export default function Graph() {
     setStartDate("");
     setEndDate("");
     setFetchError("");
-    if (!hadDates && fetchError) {
+    if (hadDates) {
+      setShouldFetch(true);
+    } else if (fetchError) {
+      setShouldFetch(true);
       setRetryCount((count) => count + 1);
     }
   };
 
   const handleRetry = () => {
+    setShouldFetch(true);
     setRetryCount((count) => count + 1);
   };
 
   useEffect(() => {
-    if (validationError) {
+    if (!shouldFetch || validationError) {
       return;
     }
 
@@ -118,9 +126,16 @@ export default function Graph() {
       setFetchError("");
 
       try {
-        const startParam = startDate || "n";
-        const endParam = endDate || "n";
-        const response = await fetch(`/api/graph/${startParam}/${endParam}`, {
+        const params = new URLSearchParams();
+        if (startDate) {
+          params.set("start", startDate);
+        }
+        if (endDate) {
+          params.set("end", endDate);
+        }
+        const query = params.toString();
+        const url = query ? `/api/graph?${query}` : "/api/graph";
+        const response = await fetch(url, {
           signal: controller.signal,
         });
 
@@ -128,17 +143,11 @@ export default function Graph() {
           throw new Error("Error al consultar el gráfico.");
         }
 
-        const todayGraph = (await response.json()) as { data: ApiDataRow[] };
+        const todayGraph = (await response.json()) as {
+          data: GraphTableRow[];
+        };
 
-        const mappedData: DataRow[] = todayGraph.data
-          .slice(1)
-          .map((row) => ({
-            date: row[0],
-            value1: row[1],
-            value2: row[3],
-          }));
-
-        setData(mappedData);
+        setData(mapGraphTableToPoints(todayGraph.data));
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -154,7 +163,7 @@ export default function Graph() {
     getGraph();
 
     return () => controller.abort();
-  }, [startDate, endDate, validationError, retryCount]);
+  }, [startDate, endDate, validationError, retryCount, shouldFetch]);
 
   const format = useMemo(() => {
     if (data.length > 365) {
@@ -173,8 +182,8 @@ export default function Graph() {
       ["Fecha", "Valor oficial", "Valor blue"],
       ...data.map((row) => [
         parseLocalMidday(row.date),
-        row.value1,
-        row.value2,
+        row.oficialSell,
+        row.blueSell,
       ]),
     ],
     [data]
@@ -223,12 +232,8 @@ export default function Graph() {
   const isLoading = loading && !validationError;
 
   return (
-    <Box component="section" sx={{ backgroundColor: "#212121", px: 2 }}>
-      <Typography
-        variant="h5"
-        component="h2"
-        sx={{ color: "white", fontWeight: 500 }}
-      >
+    <Box component="section" sx={{ px: 2 }}>
+      <Typography variant="h5" component="h2" sx={{ fontWeight: 500 }}>
         Evolución histórica
       </Typography>
       <Box
@@ -250,14 +255,7 @@ export default function Graph() {
           onChange={handleStartDateChange}
           error={Boolean(validationError)}
           inputProps={{ max: maxDate || undefined }}
-          InputLabelProps={{
-            shrink: true,
-            style: { color: "white" },
-          }}
-          InputProps={{
-            style: { color: "white" },
-          }}
-          sx={{ "& fieldset": { borderColor: "white" } }}
+          InputLabelProps={{ shrink: true }}
         />
         <TextField
           id="end-date"
@@ -271,14 +269,7 @@ export default function Graph() {
             min: startDate || undefined,
             max: maxDate || undefined,
           }}
-          InputLabelProps={{
-            shrink: true,
-            style: { color: "white" },
-          }}
-          InputProps={{
-            style: { color: "white" },
-          }}
-          sx={{ "& fieldset": { borderColor: "white" } }}
+          InputLabelProps={{ shrink: true }}
         />
 
         <Button onClick={handleReset} variant="contained">
@@ -302,25 +293,13 @@ export default function Graph() {
             variant="body2"
             role="status"
             aria-live="polite"
-            sx={{ color: "#ff6b6b" }}
+            color="error"
           >
             {displayError}
           </Typography>
         ) : null}
         {fetchError && !validationError ? (
-          <Button
-            variant="outlined"
-            size="small"
-            onClick={handleRetry}
-            sx={{
-              color: "white",
-              borderColor: "white",
-              "&:hover": {
-                borderColor: "#6ea8fe",
-                color: "#6ea8fe",
-              },
-            }}
-          >
+          <Button variant="outlined" size="small" onClick={handleRetry}>
             Reintentar
           </Button>
         ) : null}
@@ -348,7 +327,6 @@ export default function Graph() {
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    color: "white",
                   }}
                 >
                   Cargando gráfico…
@@ -361,10 +339,7 @@ export default function Graph() {
             />
           </Box>
         ) : !isLoading ? (
-          <Typography
-            variant="body1"
-            sx={{ color: "white", textAlign: "center", px: 2 }}
-          >
+          <Typography variant="body1" sx={{ textAlign: "center", px: 2 }}>
             No hay datos disponibles para el rango seleccionado.
           </Typography>
         ) : null}
@@ -383,9 +358,7 @@ export default function Graph() {
                 data.length > 0 ? "rgba(33, 33, 33, 0.72)" : "transparent",
             }}
           >
-            <Typography variant="body1" sx={{ color: "white" }}>
-              Cargando gráfico…
-            </Typography>
+            <Typography variant="body1">Cargando gráfico…</Typography>
           </Box>
         ) : null}
       </Box>
