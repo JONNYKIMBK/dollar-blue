@@ -60,11 +60,43 @@ export const HISTORICAL_CACHE_LIFE = {
   expire: 86400,
 } as const;
 
-const BLUELYTICS_LATEST_URL = "https://api.bluelytics.com.ar/v2/latest";
-const BLUELYTICS_EVOLUTION_URL =
-  "https://api.bluelytics.com.ar/v2/evolution.json";
-const CRIPTOYA_ALL_URL = "https://criptoya.com/api/usdt/ars/0.1";
-const DOLAR_API_URL = "https://dolarapi.com/v1/dolares";
+function resolveEnvUrl(key: string, fallback: string): string {
+  const value = process.env[key]?.trim();
+  return value || fallback;
+}
+
+function getBluelyticsLatestUrl(): string {
+  return resolveEnvUrl(
+    "BLUELYTICS_LATEST_URL",
+    "https://api.bluelytics.com.ar/v2/latest"
+  );
+}
+
+function getBluelyticsEvolutionUrl(): string {
+  return resolveEnvUrl(
+    "BLUELYTICS_EVOLUTION_URL",
+    "https://api.bluelytics.com.ar/v2/evolution.json"
+  );
+}
+
+function getCriptoYaAllUrl(): string {
+  return resolveEnvUrl(
+    "CRIPTOYA_ALL_URL",
+    "https://criptoya.com/api/usdt/ars/0.1"
+  );
+}
+
+function getCriptoYaExchangeUrl(exchange: string): string {
+  const baseUrl = resolveEnvUrl(
+    "CRIPTOYA_EXCHANGE_BASE_URL",
+    "https://criptoya.com/api"
+  );
+  return `${baseUrl.replace(/\/+$/, "")}/${exchange}/usdt/ars/0.1`;
+}
+
+function getDolarApiUrl(): string {
+  return resolveEnvUrl("DOLAR_API_URL", "https://dolarapi.com/v1/dolares");
+}
 
 export interface NormalizedLatestQuote {
   oficial: BluelyticsQuote;
@@ -436,7 +468,7 @@ export async function getBluelyticsLatest(): Promise<NormalizedLatestQuote> {
   cacheLife(QUOTES_CACHE_LIFE);
   cacheTag(CACHE_TAGS.bluelyticsLatest);
 
-  const response = await fetch(BLUELYTICS_LATEST_URL, {
+  const response = await fetch(getBluelyticsLatestUrl(), {
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
 
@@ -465,12 +497,9 @@ export async function getCriptoYaQuote(
   cacheLife(QUOTES_CACHE_LIFE);
   cacheTag(CACHE_TAGS.criptoya, `${CACHE_TAGS.criptoya}-${exchange}`);
 
-  const response = await fetch(
-    `https://criptoya.com/api/${exchange}/usdt/ars/0.1`,
-    {
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-    }
-  );
+  const response = await fetch(getCriptoYaExchangeUrl(exchange), {
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+  });
 
   if (!response.ok) {
     throw new Error(`CriptoYa ${exchange} HTTP ${response.status}`);
@@ -491,7 +520,7 @@ export async function getCriptoYaAllQuotes(): Promise<CryptoExchangeQuote[]> {
   cacheLife(QUOTES_CACHE_LIFE);
   cacheTag(CACHE_TAGS.criptoya, CACHE_TAGS.criptoyaAll);
 
-  const response = await fetch(CRIPTOYA_ALL_URL, {
+  const response = await fetch(getCriptoYaAllUrl(), {
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
 
@@ -512,7 +541,7 @@ export async function getDolarApiDolares(): Promise<DolarApiRates> {
   cacheLife(QUOTES_CACHE_LIFE);
   cacheTag(CACHE_TAGS.dolarApi);
 
-  const response = await fetch(DOLAR_API_URL, {
+  const response = await fetch(getDolarApiUrl(), {
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
 
@@ -533,7 +562,7 @@ export async function getHistoricalIndex(): Promise<HistoricalIndex> {
   cacheLife(HISTORICAL_CACHE_LIFE);
   cacheTag(CACHE_TAGS.bluelyticsEvolution);
 
-  const response = await fetch(BLUELYTICS_EVOLUTION_URL, {
+  const response = await fetch(getBluelyticsEvolutionUrl(), {
     signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
   });
 
