@@ -33,6 +33,41 @@ export interface CriptoYaResponse {
   bid?: number;
 }
 
+export interface TodayRates {
+  oficial: BluelyticsQuote;
+  blue: BluelyticsQuote;
+  crypto: BluelyticsQuote;
+  exchange: string;
+  cryptoAvailable: boolean;
+  lastUpdate: string | null;
+}
+
+export type GraphDataRow = [
+  string,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
+
+export type GraphTableRow = string[] | GraphDataRow;
+
+export interface GraphPoint {
+  date: string;
+  oficialSell: number;
+  blueSell: number;
+}
+
+export function mapGraphTableToPoints(rows: GraphTableRow[]): GraphPoint[] {
+  return rows.slice(1).map((row) => ({
+    date: String(row[0]),
+    oficialSell: Number(row[1]),
+    blueSell: Number(row[3]),
+  }));
+}
+
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const USD_AMOUNT_INPUT_RE = /^\d*[.,]?\d*$/;
 
