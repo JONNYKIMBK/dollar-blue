@@ -30,9 +30,10 @@ import {
   formatArtDate,
   mapGraphTableToPoints,
 } from "@/lib/currency";
+import { DASHBOARD_MAX_WIDTH, SURFACE_COLORS } from "@/lib/layout";
 import { updateQueryParams } from "@/lib/url-state";
 
-const CHART_HEIGHT = 400;
+const CHART_HEIGHT = 360;
 
 const currencyTooltipFormatter = new Intl.NumberFormat("es-AR", {
   minimumFractionDigits: 2,
@@ -270,133 +271,155 @@ export default function Graph({
   const isBuy = series === "buy";
 
   return (
-    <Box component="section" sx={{ px: 2, pb: 4, maxWidth: 1120, mx: "auto" }}>
-      <Typography
-        variant="h5"
-        component="h2"
-        sx={{ fontWeight: 500, textWrap: "balance" }}
-      >
-        Evolución histórica
-      </Typography>
-
+    <Box
+      component="section"
+      sx={{
+        maxWidth: DASHBOARD_MAX_WIDTH,
+        mx: "auto",
+        px: { xs: 2, sm: 3 },
+        pb: 4,
+      }}
+    >
       <Box
         sx={{
-          mt: 2,
-          display: "flex",
-          flexWrap: "wrap",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: 2,
+          backgroundColor: SURFACE_COLORS.cardBg,
+          border: `1px solid ${SURFACE_COLORS.border}`,
+          borderRadius: 3,
+          p: { xs: 2, md: 2.5 },
         }}
       >
-        <ToggleButtonGroup
-          value={activePreset}
-          exclusive
-          onChange={handlePresetChange}
-          size="small"
-          aria-label="Rango rápido de fechas"
+        <Typography
+          variant="h6"
+          component="h2"
+          sx={{ fontWeight: 600, mb: 1.75, textWrap: "balance" }}
         >
-          {GRAPH_RANGE_PRESETS.map((preset) => (
-            <ToggleButton key={preset.id} value={preset.id}>
-              {preset.label}
-            </ToggleButton>
-          ))}
-        </ToggleButtonGroup>
+          Evolución histórica
+        </Typography>
 
-        <ToggleButtonGroup
-          value={series}
-          exclusive
-          onChange={handleSeriesChange}
-          size="small"
-          aria-label="Serie del gráfico"
-        >
-          <ToggleButton value="sell">Venta</ToggleButton>
-          <ToggleButton value="buy">Compra</ToggleButton>
-          <ToggleButton value="brecha">Brecha %</ToggleButton>
-        </ToggleButtonGroup>
-      </Box>
-
-      <Box
-        sx={{
-          mt: 2,
-          display: "flex",
-          flexDirection: { xs: "column", sm: "row" },
-          justifyContent: "space-evenly",
-          alignItems: { sm: "center" },
-          gap: 2,
-        }}
-      >
-        <TextField
-          id="start-date"
-          name="startDate"
-          label="Fecha inicial"
-          type="date"
-          value={startDate}
-          onChange={handleStartDateChange}
-          error={Boolean(validationError)}
-          inputProps={{ max: maxDate || undefined }}
-          InputLabelProps={{ shrink: true }}
-        />
-        <TextField
-          id="end-date"
-          name="endDate"
-          label="Fecha final"
-          type="date"
-          value={endDate}
-          onChange={handleEndDateChange}
-          error={Boolean(validationError)}
-          inputProps={{
-            min: startDate || undefined,
-            max: maxDate || undefined,
+        <Box
+          sx={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 1.25,
+            mb: displayError ? 1.5 : 2,
           }}
-          InputLabelProps={{ shrink: true }}
-        />
-
-        <Button onClick={handleReset} variant="contained">
-          Restablecer
-        </Button>
-      </Box>
-
-      <Box
-        sx={{
-          display: "flex",
-          flexWrap: "wrap",
-          justifyContent: "center",
-          alignItems: "center",
-          gap: 1.5,
-          mt: 1.5,
-          minHeight: 32,
-        }}
-      >
-        {displayError ? (
-          <Typography
-            variant="body2"
-            role="status"
-            aria-live="polite"
-            color="error"
+        >
+          <ToggleButtonGroup
+            value={activePreset}
+            exclusive
+            onChange={handlePresetChange}
+            size="small"
+            aria-label="Rango rápido de fechas"
           >
-            {displayError}
-          </Typography>
-        ) : null}
-        {fetchError && !validationError ? (
-          <Button variant="outlined" size="small" onClick={handleRetry}>
-            Reintentar
-          </Button>
-        ) : null}
-      </Box>
+            {GRAPH_RANGE_PRESETS.map((preset) => (
+              <ToggleButton key={preset.id} value={preset.id}>
+                {preset.label}
+              </ToggleButton>
+            ))}
+          </ToggleButtonGroup>
 
-      <Box
-        aria-busy={isLoading}
-        sx={{
-          position: "relative",
-          height: `${CHART_HEIGHT}px`,
-          minHeight: `${CHART_HEIGHT}px`,
-          width: "100%",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
+          <Box
+            sx={{
+              width: { xs: "100%", md: "auto" },
+              display: "flex",
+              flexDirection: { xs: "column", sm: "row" },
+              alignItems: { xs: "stretch", sm: "center" },
+              gap: 1.25,
+            }}
+          >
+            <TextField
+              id="start-date"
+              name="startDate"
+              label="Fecha inicial"
+              type="date"
+              size="small"
+              value={startDate}
+              onChange={handleStartDateChange}
+              error={Boolean(validationError)}
+              inputProps={{ max: maxDate || undefined }}
+              InputLabelProps={{ shrink: true }}
+              sx={{ width: { xs: "100%", sm: 146 } }}
+            />
+            <TextField
+              id="end-date"
+              name="endDate"
+              label="Fecha final"
+              type="date"
+              size="small"
+              value={endDate}
+              onChange={handleEndDateChange}
+              error={Boolean(validationError)}
+              inputProps={{
+                min: startDate || undefined,
+                max: maxDate || undefined,
+              }}
+              InputLabelProps={{ shrink: true }}
+              sx={{ width: { xs: "100%", sm: 146 } }}
+            />
+            <Button
+              onClick={handleReset}
+              variant="outlined"
+              size="small"
+              sx={{ height: 40, px: 1.75, whiteSpace: "nowrap" }}
+            >
+              Restablecer
+            </Button>
+          </Box>
+
+          <ToggleButtonGroup
+            value={series}
+            exclusive
+            onChange={handleSeriesChange}
+            size="small"
+            aria-label="Serie del gráfico"
+          >
+            <ToggleButton value="sell">Venta</ToggleButton>
+            <ToggleButton value="buy">Compra</ToggleButton>
+            <ToggleButton value="brecha">Brecha %</ToggleButton>
+          </ToggleButtonGroup>
+        </Box>
+
+        {displayError ? (
+          <Box
+            sx={{
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              alignItems: "center",
+              gap: 1.5,
+              mb: 1.5,
+            }}
+          >
+            <Typography
+              variant="body2"
+              role="status"
+              aria-live="polite"
+              color="error"
+            >
+              {displayError}
+            </Typography>
+            {fetchError && !validationError ? (
+              <Button variant="outlined" size="small" onClick={handleRetry}>
+                Reintentar
+              </Button>
+            ) : null}
+          </Box>
+        ) : null}
+
+        <Box
+          aria-busy={isLoading}
+          sx={{
+            position: "relative",
+            height: `${CHART_HEIGHT}px`,
+            minHeight: `${CHART_HEIGHT}px`,
+            width: "100%",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
         {data.length > 0 ? (
           <Box
             role="img"
@@ -526,12 +549,13 @@ export default function Graph({
               alignItems: "center",
               justifyContent: "center",
               backgroundColor:
-                data.length > 0 ? "rgba(33, 33, 33, 0.72)" : "transparent",
+                data.length > 0 ? "rgba(24, 25, 28, 0.72)" : "transparent",
             }}
           >
             <Typography variant="body1">Cargando gráfico…</Typography>
           </Box>
         ) : null}
+        </Box>
       </Box>
     </Box>
   );

@@ -1,35 +1,60 @@
+import { DASHBOARD_MAX_WIDTH, SURFACE_COLORS } from "@/lib/layout";
+import Links from "./links/links";
+
 export default function DashboardSkeleton() {
   return (
     <div
-      role="status"
-      aria-live="polite"
-      aria-busy="true"
       style={{
-        padding: "0 16px",
-        color: "#d1d5db",
+        maxWidth: DASHBOARD_MAX_WIDTH,
+        margin: "0 auto",
+        padding: "20px 16px 32px",
+        color: "#c8ced8",
       }}
     >
-      <div
+      <header
         style={{
-          minHeight: 480,
           display: "flex",
+          justifyContent: "space-between",
           alignItems: "center",
-          justifyContent: "center",
-          marginBottom: 24,
+          marginBottom: 20,
+          gap: 16,
+          flexWrap: "wrap",
         }}
       >
-        Cargando cotizaciones…
-      </div>
-      <div
-        style={{
-          height: 400,
-          minHeight: 400,
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-        }}
-      >
-        Cargando gráfico histórico…
+        <div style={{ fontSize: "1.5rem", fontWeight: 600, color: "#ffffff" }}>
+          Cotización del dólar
+        </div>
+        <Links />
+      </header>
+      <div role="status" aria-live="polite" aria-busy="true">
+        <div
+          style={{
+            minHeight: 360,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            marginBottom: 20,
+            backgroundColor: SURFACE_COLORS.cardBg,
+            border: `1px solid ${SURFACE_COLORS.border}`,
+            borderRadius: 12,
+          }}
+        >
+          Cargando cotizaciones…
+        </div>
+        <div
+          style={{
+            height: 360,
+            minHeight: 360,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            backgroundColor: SURFACE_COLORS.cardBg,
+            border: `1px solid ${SURFACE_COLORS.border}`,
+            borderRadius: 12,
+          }}
+        >
+          Cargando gráfico histórico…
+        </div>
       </div>
     </div>
   );
