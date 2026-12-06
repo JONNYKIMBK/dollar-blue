@@ -1,170 +1,203 @@
-import { NextResponse } from "next/server";
-import { NextRequest } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import {
+  ALLOWED_EXCHANGES,
+  type BluelyticsLatestResponse,
+  type CriptoYaResponse,
+  type EvolutionEntry,
+  formatUtcDate,
+  isValidIsoDate,
+  isWeekdayUtc,
+  parseUtcDate,
+} from "@/lib/currency";
 
-type Data = [string, number, number, number, number, number, number];
+type DataRow = [string, number, number, number, number, number, number];
 
-export async function GET(request: NextRequest, { params }: any) {
-  const getToday = (date: Date) => {
-    const year = date.getUTCFullYear();
-    const month = (date.getUTCMonth() + 1).toString().padStart(2, "0");
-    const day = date.getUTCDate().toString().padStart(2, "0");
-    return `${year}-${month}-${day}`;
-  };
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ pars: string[] }> }
+) {
+  const { pars } = await context.params;
 
-  const startDate = params.pars[0] !== "n" ? params.pars[0] : undefined;
-  const endDate =
-    params.pars[1] !== "n" ? params.pars[1] : getToday(new Date());
+  const rawStart = pars[0];
+  const rawEnd = pars[1];
+  const rawExchange = pars[2];
 
-  const todayValueResponse = await fetch(
-    "https://api.bluelytics.com.ar/v2/latest",
-    {
-      next: { revalidate: 0 },
-    }
-  );
-
-  const todayValueCriptoResponse = await fetch(
-    `https://criptoya.com/api/${
-      params.pars[2] ? params.pars[2] : "binance"
-    }/usdt/ars/0.1`,
-    {
-      next: { revalidate: 0 },
-    }
-  );
-
-  const todayValue = await todayValueResponse.json();
-  const todayCriptoValue = await todayValueCriptoResponse.json();
-
-  const historicValueResponse = await fetch(
-    "https://api.bluelytics.com.ar/v2/evolution.json",
-    {
-      next: { revalidate: 0 },
-    }
-  );
-  const historicValue = await historicValueResponse.json();
-
-  const historicValueByDateAndSource: Record<string, any> = {};
-  for (const element of historicValue) {
-    if (!historicValueByDateAndSource[element.date]) {
-      historicValueByDateAndSource[element.date] = {};
-    }
-    historicValueByDateAndSource[element.date][element.source] = element;
+  if (rawStart && rawStart !== "n" && !isValidIsoDate(rawStart)) {
+    return NextResponse.json(
+      { error: "Formato de fecha inicial inválido." },
+      { status: 400 }
+    );
   }
 
-  const time = new Date();
+  if (rawEnd && rawEnd !== "n" && !isValidIsoDate(rawEnd)) {
+    return NextResponse.json(
+      { error: "Formato de fecha final inválido." },
+      { status: 400 }
+    );
+  }
 
-  const today = getToday(time);
+  const startDate = rawStart && rawStart !== "n" ? rawStart : undefined;
+  const endDate =
+    rawEnd && rawEnd !== "n" ? rawEnd : formatUtcDate(new Date());
 
-  const subtractDays = (date: Date, days: number) => {
-    let newDate = new Date(date.setDate(date.getDate() - days));
+  if (startDate && startDate > endDate) {
+    return NextResponse.json(
+      { error: "La fecha inicial debe ser anterior o igual a la fecha final." },
+      { status: 400 }
+    );
+  }
 
-    return newDate;
-  };
+  const exchange =
+    rawExchange && ALLOWED_EXCHANGES.has(rawExchange) ? rawExchange : undefined;
 
-  let week: Data[] = [];
+  try {
+    const historicPromise = fetch(
+      "https://api.bluelytics.com.ar/v2/evolution.json",
+      { next: { revalidate: 300 } }
+    );
 
-  if (startDate && endDate) {
-    let currentDate = new Date(startDate);
+    const todayPromise = startDate
+      ? null
+      : fetch("https://api.bluelytics.com.ar/v2/latest", {
+          next: { revalidate: 60 },
+        });
 
-    while (currentDate <= new Date(endDate)) {
-      if (currentDate.getUTCDay() !== 0 && currentDate.getUTCDay() !== 6) {
-        const day = getToday(currentDate);
+    const criptoPromise =
+      !startDate && exchange
+        ? fetch(`https://criptoya.com/api/${exchange}/usdt/ars/0.1`, {
+            next: { revalidate: 60 },
+          })
+        : null;
 
-        const officialValue = historicValueByDateAndSource[day]?.["Oficial"];
-        const blueValue = historicValueByDateAndSource[day]?.["Blue"];
+    const [historicRes, todayRes, criptoRes] = await Promise.all([
+      historicPromise,
+      todayPromise,
+      criptoPromise,
+    ]);
 
-        if (officialValue && blueValue) {
-          week.push([
+    if (!historicRes.ok || (todayRes && !todayRes.ok)) {
+      return NextResponse.json(
+        { error: "No se pudo obtener el histórico de cotizaciones." },
+        { status: 502 }
+      );
+    }
+
+    const [historicValue, todayValue] = await Promise.all([
+      historicRes.json() as Promise<EvolutionEntry[]>,
+      todayRes ? (todayRes.json() as Promise<BluelyticsLatestResponse>) : null,
+    ]);
+
+    let todayCriptoValue: CriptoYaResponse | null = null;
+    if (criptoRes && criptoRes.ok) {
+      try {
+        todayCriptoValue = (await criptoRes.json()) as CriptoYaResponse;
+      } catch {
+        todayCriptoValue = null;
+      }
+    }
+
+    const historicByDate = new Map<
+      string,
+      { Oficial?: EvolutionEntry; Blue?: EvolutionEntry }
+    >();
+
+    for (const entry of historicValue) {
+      let bySource = historicByDate.get(entry.date);
+      if (!bySource) {
+        bySource = {};
+        historicByDate.set(entry.date, bySource);
+      }
+      if (entry.source === "Oficial") {
+        bySource.Oficial = entry;
+      } else if (entry.source === "Blue") {
+        bySource.Blue = entry;
+      }
+    }
+
+    const rows: DataRow[] = [];
+
+    if (startDate) {
+      const matchingDates = Array.from(historicByDate.keys())
+        .filter(
+          (date) =>
+            date >= startDate &&
+            date <= endDate &&
+            isValidIsoDate(date) &&
+            isWeekdayUtc(parseUtcDate(date))
+        )
+        .sort();
+
+      for (const day of matchingDates) {
+        const dayQuotes = historicByDate.get(day);
+        if (dayQuotes?.Oficial && dayQuotes?.Blue) {
+          rows.push([
             day,
-            officialValue.value_sell,
-            officialValue.value_buy,
-            blueValue.value_sell,
-            blueValue.value_buy,
+            dayQuotes.Oficial.value_sell,
+            dayQuotes.Oficial.value_buy,
+            dayQuotes.Blue.value_sell,
+            dayQuotes.Blue.value_buy,
             0,
             0,
           ]);
         }
       }
+    } else {
+      const now = new Date();
+      const todayStr = formatUtcDate(now);
 
-      currentDate.setDate(currentDate.getDate() + 1);
-    }
-  } else {
-    let daysFound = 0;
-
-    for (let i = 1; daysFound < 30; i++) {
-      const currentDate = subtractDays(new Date(), i);
-      if (currentDate.getUTCDay() === 0 || currentDate.getUTCDay() === 6) {
-        continue;
-      }
-
-      const day = getToday(currentDate);
-      daysFound++;
-
-      const officialValue = historicValueByDateAndSource[day]?.["Oficial"];
-      const blueValue = historicValueByDateAndSource[day]?.["Blue"];
-
-      if (officialValue && blueValue) {
-        week.push([
-          day,
-          officialValue.value_sell,
-          officialValue.value_buy,
-          blueValue.value_sell,
-          blueValue.value_buy,
-          0,
-          0,
+      if (todayValue?.oficial && todayValue?.blue) {
+        rows.push([
+          todayStr,
+          todayValue.oficial.value_sell,
+          todayValue.oficial.value_buy,
+          todayValue.blue.value_sell,
+          todayValue.blue.value_buy,
+          Number(todayCriptoValue?.ask ?? 0) || 0,
+          Number(todayCriptoValue?.bid ?? 0) || 0,
         ]);
       }
+
+      const cursor = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+      );
+      let weekdaysFound = 0;
+      let iterations = 0;
+
+      while (weekdaysFound < 30 && iterations < 90) {
+        cursor.setUTCDate(cursor.getUTCDate() - 1);
+        iterations++;
+
+        if (!isWeekdayUtc(cursor)) {
+          continue;
+        }
+
+        weekdaysFound++;
+        const day = formatUtcDate(cursor);
+        const dayQuotes = historicByDate.get(day);
+        if (dayQuotes?.Oficial && dayQuotes?.Blue) {
+          rows.push([
+            day,
+            dayQuotes.Oficial.value_sell,
+            dayQuotes.Oficial.value_buy,
+            dayQuotes.Blue.value_sell,
+            dayQuotes.Blue.value_buy,
+            0,
+            0,
+          ]);
+        }
+      }
     }
-  }
 
-  let data: (string[] | Data)[] = [["Fecha", "Valor oficial", "Valor blue"]];
+    const data: (string[] | DataRow)[] = [
+      ["Fecha", "Valor oficial", "Valor blue"],
+      ...rows,
+    ];
 
-  if (startDate) {
-    data = data.concat(
-      week
-        .filter((row) => {
-          const date = new Date(row[0]);
-          return (
-            row[0] >= startDate &&
-            row[0] <= endDate &&
-            date.getUTCDay() !== 0 &&
-            date.getUTCDay() !== 6
-          );
-        })
-        .map(
-          (row): Data => [
-            row[0],
-            row[1],
-            row[2],
-            row[3],
-            row[4],
-            row[5],
-            row[6],
-          ]
-        )
-    );
-  } else {
-    data.push([
-      today,
-
-      todayValue.oficial.value_sell,
-      todayValue.oficial.value_buy,
-
-      todayValue.blue.value_sell,
-      todayValue.blue.value_buy,
-
-      Math.trunc(todayCriptoValue.ask),
-      Math.trunc(todayCriptoValue.bid),
-    ]);
-    data = data.concat(
-      week.map(
-        (row): Data => [row[0], row[1], row[2], row[3], row[4], row[5], row[6]]
-      )
+    return NextResponse.json({ data });
+  } catch {
+    return NextResponse.json(
+      { error: "Error inesperado al procesar el gráfico histórico." },
+      { status: 502 }
     );
   }
-
-  const response = {
-    data: data,
-  };
-
-  return NextResponse.json(response);
 }
