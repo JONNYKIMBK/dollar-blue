@@ -10,6 +10,9 @@ export interface QuoteViewItem {
   subtitle: string | null;
   sell: string;
   buy: string;
+  updatedAtLabel: string | null;
+  updatedAtTitle: string | null;
+  freshnessBadge: string | null;
 }
 
 interface QuotesViewProps {
@@ -92,36 +95,61 @@ export default function QuotesView({
                 <th scope="row" style={{ fontWeight: 600 }}>
                   <Box
                     sx={{
-                      display: "inline-flex",
-                      alignItems: "center",
-                      gap: 1,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 0.2,
                     }}
                   >
                     <Box
-                      component="span"
-                      aria-hidden="true"
                       sx={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: "50%",
-                        backgroundColor: quote.color,
-                        flexShrink: 0,
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 1,
                       }}
-                    />
-                    <Box component="span" sx={{ color: "#ffffff" }}>
-                      {quote.label}
-                    </Box>
-                    {quote.subtitle ? (
+                    >
                       <Box
                         component="span"
-                        translate="no"
+                        aria-hidden="true"
                         sx={{
-                          fontSize: "0.72rem",
-                          fontWeight: 500,
+                          width: 8,
+                          height: 8,
+                          borderRadius: "50%",
+                          backgroundColor: quote.color,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <Box component="span" sx={{ color: "#ffffff" }}>
+                        {quote.label}
+                      </Box>
+                      {quote.subtitle ? (
+                        <Box
+                          component="span"
+                          translate="no"
+                          sx={{
+                            fontSize: "0.72rem",
+                            fontWeight: 500,
+                            color: "text.secondary",
+                          }}
+                        >
+                          ({quote.subtitle})
+                        </Box>
+                      ) : null}
+                    </Box>
+                    {quote.updatedAtLabel ? (
+                      <Box
+                        component="span"
+                        title={quote.updatedAtTitle ?? undefined}
+                        sx={{
+                          pl: 2,
+                          fontSize: "0.68rem",
+                          fontWeight: 400,
                           color: "text.secondary",
+                          fontVariantNumeric: "tabular-nums",
                         }}
                       >
-                        ({quote.subtitle})
+                        {quote.freshnessBadge
+                          ? `${quote.freshnessBadge} · ${quote.updatedAtLabel}`
+                          : quote.updatedAtLabel}
                       </Box>
                     ) : null}
                   </Box>
@@ -231,6 +259,48 @@ export default function QuotesView({
                   </Box>
                 ) : null}
               </Box>
+              {quote.updatedAtLabel ? (
+                <Box
+                  title={quote.updatedAtTitle ?? undefined}
+                  sx={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 0.6,
+                    flexShrink: 0,
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                >
+                  {quote.freshnessBadge ? (
+                    <Box
+                      component="span"
+                      sx={{
+                        px: 0.55,
+                        py: 0.1,
+                        borderRadius: 1,
+                        fontSize: "0.66rem",
+                        lineHeight: 1.3,
+                        fontWeight: 600,
+                        color: "#fde68a",
+                        backgroundColor: "rgba(250, 204, 21, 0.14)",
+                        border: "1px solid rgba(250, 204, 21, 0.3)",
+                      }}
+                    >
+                      {quote.freshnessBadge}
+                    </Box>
+                  ) : null}
+                  <Typography
+                    component="span"
+                    variant="caption"
+                    sx={{
+                      fontSize: "0.72rem",
+                      color: "text.secondary",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {quote.updatedAtLabel}
+                  </Typography>
+                </Box>
+              ) : null}
             </Box>
 
             <Box sx={{ minWidth: 0 }}>

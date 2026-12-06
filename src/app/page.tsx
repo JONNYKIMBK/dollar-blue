@@ -5,6 +5,7 @@ import {
   formatArtDate,
   resolveConversionDirection,
   resolveExchange,
+  resolveGraphQuotes,
   resolveGraphRangePreset,
   resolveGraphSeries,
 } from "@/lib/currency";
@@ -34,6 +35,7 @@ async function DashboardContent({
   const exchange = resolveExchange(firstParam(resolvedParams.exchange));
   const direction = resolveConversionDirection(firstParam(resolvedParams.dir));
   const series = resolveGraphSeries(firstParam(resolvedParams.series));
+  const quotes = resolveGraphQuotes(firstParam(resolvedParams.quotes));
   const preset = resolveGraphRangePreset(firstParam(resolvedParams.range));
 
   let startDate: string | undefined;
@@ -79,6 +81,7 @@ async function DashboardContent({
         initialEndDate={initialEndInput}
         initialPreset={preset}
         initialSeries={series}
+        initialQuotes={quotes}
       />
     </>
   );
