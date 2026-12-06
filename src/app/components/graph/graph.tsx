@@ -1,5 +1,6 @@
 "use client";
 
+import { track } from "@vercel/analytics";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   CartesianGrid,
@@ -161,6 +162,7 @@ export default function Graph({
     if (!nextPreset) {
       return;
     }
+    track("graph_preset_change", { preset: nextPreset });
     const todayArt = maxDate || formatArtDate();
     const range = computePresetDateRange(nextPreset, todayArt);
     setActivePreset(nextPreset);
@@ -182,6 +184,7 @@ export default function Graph({
     if (!nextSeries || nextSeries === series) {
       return;
     }
+    track("graph_series_change", { series: nextSeries });
     setSeries(nextSeries);
     updateQueryParams({
       series: nextSeries === "sell" ? null : nextSeries,

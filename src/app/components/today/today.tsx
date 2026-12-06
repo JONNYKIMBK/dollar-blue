@@ -13,6 +13,7 @@ import {
   ToggleButtonGroup,
   Typography,
 } from "@mui/material";
+import { track } from "@vercel/analytics";
 import { useEffect, useMemo, useState } from "react";
 import {
   CRYPTO_EXCHANGES,
@@ -137,7 +138,13 @@ export default function Today({
 
   const amount = parseUsdAmountInput(amountInput);
 
-  const applyExchangeSelection = (nextExchange: CryptoExchangeId) => {
+  const applyExchangeSelection = (
+    nextExchange: CryptoExchangeId,
+    source: "select" | "comparator"
+  ) => {
+    if (nextExchange !== exchange) {
+      track("exchange_change", { exchange: nextExchange, source });
+    }
     setExchange(nextExchange);
     updateQueryParams({
       exchange: nextExchange === "binance" ? null : nextExchange,
@@ -166,7 +173,7 @@ export default function Today({
 
   const handleExchangeChange = (event: SelectChangeEvent) => {
     const next = resolveExchange(event.target.value);
-    applyExchangeSelection(next);
+    applyExchangeSelection(next, "select");
   };
 
   const handleDirectionChange = (
@@ -176,6 +183,7 @@ export default function Today({
     if (!nextDirection || nextDirection === direction) {
       return;
     }
+    track("calculator_direction_change", { direction: nextDirection });
     setDirection(nextDirection);
     updateQueryParams({
       dir: nextDirection === "usd-to-ars" ? null : nextDirection,
@@ -784,7 +792,9 @@ export default function Today({
                       <Button
                         variant="text"
                         size="small"
-                        onClick={() => applyExchangeSelection(item.exchange)}
+                        onClick={() =>
+                          applyExchangeSelection(item.exchange, "comparator")
+                        }
                         aria-pressed={isSelected}
                         sx={{
                           px: 0.75,
