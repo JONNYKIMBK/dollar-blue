@@ -27,6 +27,7 @@ import {
   isValidUsdAmountInput,
   parseUsdAmountInput,
   resolveExchange,
+  sortCryptoExchangesBySpread,
 } from "@/lib/currency";
 import { updateQueryParams } from "@/lib/url-state";
 
@@ -380,9 +381,14 @@ export default function Today({
     : null;
   const formattedLastUpdate = formatLastUpdateArt(rates.lastUpdate);
 
-  const exchangeHighlights = useMemo(
-    () => findBestCryptoExchanges(rates.cryptoExchanges),
+  const sortedCryptoExchanges = useMemo(
+    () => sortCryptoExchangesBySpread(rates.cryptoExchanges),
     [rates.cryptoExchanges]
+  );
+
+  const exchangeHighlights = useMemo(
+    () => findBestCryptoExchanges(sortedCryptoExchanges),
+    [sortedCryptoExchanges]
   );
 
   const isArsToUsd = direction === "ars-to-usd";
@@ -719,7 +725,7 @@ export default function Today({
               </tr>
             </thead>
             <tbody>
-              {rates.cryptoExchanges.map((item) => {
+              {sortedCryptoExchanges.map((item) => {
                 const isBestSell =
                   hasLoaded &&
                   exchangeHighlights.bestSellExchanges.includes(item.exchange);

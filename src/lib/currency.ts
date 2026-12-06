@@ -292,6 +292,39 @@ export function findBestCryptoExchanges(
   };
 }
 
+export function sortCryptoExchangesBySpread(
+  exchanges: CryptoExchangeQuote[]
+): CryptoExchangeQuote[] {
+  return [...exchanges].sort((a, b) => {
+    const aValid =
+      a.available &&
+      Number.isFinite(a.value_sell) &&
+      Number.isFinite(a.value_buy) &&
+      a.value_sell > 0 &&
+      a.value_buy > 0;
+    const bValid =
+      b.available &&
+      Number.isFinite(b.value_sell) &&
+      Number.isFinite(b.value_buy) &&
+      b.value_sell > 0 &&
+      b.value_buy > 0;
+
+    if (aValid !== bValid) {
+      return aValid ? -1 : 1;
+    }
+    if (!aValid && !bValid) {
+      return 0;
+    }
+
+    const spreadDiff = a.value_sell - a.value_buy - (b.value_sell - b.value_buy);
+    if (spreadDiff !== 0) {
+      return spreadDiff;
+    }
+
+    return a.value_sell - b.value_sell;
+  });
+}
+
 export function createUnavailableCryptoExchanges(): CryptoExchangeQuote[] {
   return CRYPTO_EXCHANGES.map((item) => ({
     exchange: item.id,

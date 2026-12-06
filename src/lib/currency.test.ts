@@ -19,6 +19,7 @@ import {
   resolveGraphRangePreset,
   resolveGraphSeries,
   serializeError,
+  sortCryptoExchangesBySpread,
 } from "@/lib/currency";
 
 describe("currency helpers", () => {
@@ -175,6 +176,57 @@ describe("currency helpers", () => {
         bestSellExchanges: [],
         bestBuyExchanges: [],
       });
+    });
+
+    it("sorts exchanges by smallest sell-buy spread, breaks ties by lower sell, and places unavailable last", () => {
+      const input = [
+        {
+          exchange: "lemoncash" as const,
+          label: "Lemon",
+          value_sell: 1788.96,
+          value_buy: 1714.01,
+          available: true,
+        },
+        {
+          exchange: "fiwind" as const,
+          label: "Fiwind",
+          value_sell: 0,
+          value_buy: 0,
+          available: false,
+        },
+        {
+          exchange: "belo" as const,
+          label: "Belo",
+          value_sell: 1780,
+          value_buy: 1770,
+          available: true,
+        },
+        {
+          exchange: "bitsoalpha" as const,
+          label: "Bitso",
+          value_sell: 1775,
+          value_buy: 1765,
+          available: true,
+        },
+        {
+          exchange: "binance" as const,
+          label: "Binance",
+          value_sell: 1769,
+          value_buy: 1768.3,
+          available: true,
+        },
+      ];
+
+      const sorted = sortCryptoExchangesBySpread(input);
+
+      expect(sorted.map((item) => item.exchange)).toEqual([
+        "binance",
+        "bitsoalpha",
+        "belo",
+        "lemoncash",
+        "fiwind",
+      ]);
+      expect(input[0]?.exchange).toBe("lemoncash");
     });
   });
 
