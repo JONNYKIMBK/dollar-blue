@@ -1,0 +1,49 @@
+.nav {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 24px;
+  padding: 8px 0;
+}
+
+@media (min-width: 600px) {
+  .nav {
+    gap: 32px;
+  }
+}
+
+.link {
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  padding: 4px;
+  transition: color 150ms ease, transform 150ms ease;
+}
+
+.link:hover {
+  color: #6ea8fe;
+  transform: translateY(-1px);
+}
+
+.link:focus-visible {
+  outline: 2px solid #6ea8fe;
+  outline-offset: 4px;
+}
+
+.icon {
+  width: 40px;
+  height: 40px;
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link {
+    transition: none;
+  }
+
+  .link:hover {
+    transform: none;
+  }
+}
