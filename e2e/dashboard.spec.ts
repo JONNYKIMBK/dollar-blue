@@ -168,6 +168,12 @@ test.describe("Dólar Blue dashboard", () => {
     await page.getByRole("button", { name: "Brecha %", exact: true }).click();
     await expect(page).toHaveURL(/[?&]series=brecha(?:&|$)/);
     await expect(
+      page.getByRole("group", { name: "Cotizaciones visibles en el gráfico" })
+    ).toHaveCount(0);
+    await expect(
+      page.getByText("Brecha porcentual: Blue vs. Oficial")
+    ).toBeVisible();
+    await expect(
       page.getByRole("img", {
         name: "Gráfico histórico de brecha porcentual entre dólar blue y oficial",
       })
@@ -175,6 +181,9 @@ test.describe("Dólar Blue dashboard", () => {
 
     await page.getByRole("button", { name: "Venta", exact: true }).click();
     await expect(page).not.toHaveURL(/[?&]series=/);
+    await expect(
+      page.getByRole("group", { name: "Cotizaciones visibles en el gráfico" })
+    ).toBeVisible();
 
     await page.getByRole("button", { name: "Cripto", exact: true }).click();
     await expect(page).toHaveURL(/[?&]quotes=oficial(?:%2C|,)blue(?:%2C|,)crypto(?:&|$)/);

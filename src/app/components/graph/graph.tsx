@@ -477,52 +477,61 @@ export default function Graph({
             alignItems: "center",
             justifyContent: "space-between",
             gap: 1,
+            minHeight: 36,
             mb: displayError ? 1.5 : 2,
           }}
         >
-          <Box
-            sx={{
-              display: "flex",
-              flexWrap: "wrap",
-              alignItems: "center",
-              gap: 1,
-            }}
-          >
+          {isBrecha ? (
             <Typography
               variant="caption"
               sx={{ color: "text.secondary", fontWeight: 500 }}
             >
-              Cotizaciones:
+              Brecha porcentual: Blue vs. Oficial
             </Typography>
-            <ToggleButtonGroup
-              value={selectedQuotes}
-              onChange={handleQuotesChange}
-              size="small"
-              disabled={isBrecha}
-              aria-label="Cotizaciones visibles en el gráfico"
+          ) : (
+            <Box
+              sx={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 1,
+              }}
             >
-              {GRAPH_QUOTE_OPTIONS.map((option) => (
-                <ToggleButton
-                  key={option.id}
-                  value={option.id}
-                  sx={{ gap: 0.75, px: 1.25 }}
-                >
-                  <Box
-                    component="span"
-                    aria-hidden="true"
-                    sx={{
-                      width: 8,
-                      height: 8,
-                      borderRadius: "50%",
-                      backgroundColor: option.color,
-                      flexShrink: 0,
-                    }}
-                  />
-                  <span>{option.label}</span>
-                </ToggleButton>
-              ))}
-            </ToggleButtonGroup>
-          </Box>
+              <Typography
+                variant="caption"
+                sx={{ color: "text.secondary", fontWeight: 500 }}
+              >
+                Cotizaciones:
+              </Typography>
+              <ToggleButtonGroup
+                value={selectedQuotes}
+                onChange={handleQuotesChange}
+                size="small"
+                aria-label="Cotizaciones visibles en el gráfico"
+              >
+                {GRAPH_QUOTE_OPTIONS.map((option) => (
+                  <ToggleButton
+                    key={option.id}
+                    value={option.id}
+                    sx={{ gap: 0.75, px: 1.25 }}
+                  >
+                    <Box
+                      component="span"
+                      aria-hidden="true"
+                      sx={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: "50%",
+                        backgroundColor: option.color,
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span>{option.label}</span>
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+            </Box>
+          )}
 
           {!isBrecha &&
           !isLoading &&
