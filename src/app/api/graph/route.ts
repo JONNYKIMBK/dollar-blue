@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   GRAPH_CACHE_CONTROL,
-  getHistoricalRates,
+  getHistoricalSeries,
   resolveGraphRange,
 } from "@/lib/quotes";
 
@@ -16,7 +16,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: range.error }, { status: 400 });
   }
 
-  const result = await getHistoricalRates({
+  const result = await getHistoricalSeries({
     startDate: range.startDate,
     endDate: range.endDate,
     todayArt: range.todayArt,
@@ -29,7 +29,7 @@ export async function GET(request: NextRequest) {
   }
 
   return NextResponse.json(
-    { data: result.data },
+    { data: result.data.data, points: result.data.points },
     {
       headers: {
         "Cache-Control": GRAPH_CACHE_CONTROL,

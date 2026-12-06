@@ -19,9 +19,11 @@ import {
   createUnavailableCryptoExchanges,
   findBestCryptoExchanges,
   formatLastUpdateArt,
+  formatShortUpdateArt,
   getExchangeLabel,
   isValidUsdAmountInput,
   parseUsdAmountInput,
+  pickLatestTimestamp,
   resolveExchange,
   sortCryptoExchangesBySpread,
 } from "@/lib/currency";
@@ -42,6 +44,11 @@ const INITIAL_RATES: TodayRates = {
   exchange: "binance",
   cryptoAvailable: true,
   lastUpdate: null,
+  sourceTimestamps: {
+    bluelytics: null,
+    criptoya: null,
+    dolarApi: null,
+  },
 };
 
 const QUOTE_COLORS = {
@@ -134,17 +141,33 @@ export default function Today({
       (item) => item.exchange === nextExchange
     );
     if (hasLoaded && cachedEntry) {
-      setRates((prev) => ({
-        ...prev,
-        exchange: nextExchange,
-        crypto: cachedEntry.available
-          ? {
-              value_sell: cachedEntry.value_sell,
-              value_buy: cachedEntry.value_buy,
-            }
-          : { value_sell: 0, value_buy: 0 },
-        cryptoAvailable: cachedEntry.available,
-      }));
+      setRates((prev) => {
+        const nextCryptoUpdatedAt = cachedEntry.available
+          ? (cachedEntry.updatedAt ?? null)
+          : pickLatestTimestamp(
+              prev.cryptoExchanges
+                .filter((item) => item.available)
+                .map((item) => item.updatedAt)
+            );
+
+        return {
+          ...prev,
+          exchange: nextExchange,
+          crypto: cachedEntry.available
+            ? {
+                value_sell: cachedEntry.value_sell,
+                value_buy: cachedEntry.value_buy,
+              }
+            : { value_sell: 0, value_buy: 0 },
+          cryptoAvailable: cachedEntry.available,
+          sourceTimestamps: prev.sourceTimestamps
+            ? {
+                ...prev.sourceTimestamps,
+                criptoya: nextCryptoUpdatedAt,
+              }
+            : undefined,
+        };
+      });
       return;
     }
 
@@ -220,6 +243,7 @@ export default function Today({
           exchange: resolveExchange(data.exchange ?? exchange),
           cryptoAvailable: data.cryptoAvailable ?? true,
           lastUpdate: data.lastUpdate ?? null,
+          sourceTimestamps: data.sourceTimestamps,
         });
         setHasLoaded(true);
         setShouldFetch(false);
@@ -248,6 +272,40 @@ export default function Today({
   const tarjetaAvailable = hasLoaded && rates.tarjeta !== null;
 
   const activeExchangeLabel = getExchangeLabel(exchange);
+  const bluelyticsTimestamp =
+    rates.sourceTimestamps?.bluelytics ?? rates.lastUpdate;
+  const selectedExchangeEntry = rates.cryptoExchanges.find(
+    (item) => item.exchange === exchange
+  );
+  const cryptoTimestamp = selectedExchangeEntry
+    ? selectedExchangeEntry.available
+      ? (selectedExchangeEntry.updatedAt ?? null)
+      : (rates.sourceTimestamps?.criptoya ?? null)
+    : (rates.sourceTimestamps?.criptoya ?? null);
+  const dolarApiTimestamp =
+    rates.sourceTimestamps?.dolarApi ??
+    pickLatestTimestamp([
+      rates.mep?.updatedAt,
+      rates.ccl?.updatedAt,
+      rates.tarjeta?.updatedAt,
+    ]);
+
+  const bluelyticsShort = formatShortUpdateArt(bluelyticsTimestamp);
+  const cryptoShort = formatShortUpdateArt(cryptoTimestamp);
+  const dolarApiShort = formatShortUpdateArt(dolarApiTimestamp);
+  const mepShort = formatShortUpdateArt(rates.mep?.updatedAt ?? dolarApiTimestamp);
+  const cclShort = formatShortUpdateArt(rates.ccl?.updatedAt ?? dolarApiTimestamp);
+  const tarjetaShort = formatShortUpdateArt(
+    rates.tarjeta?.updatedAt ?? dolarApiTimestamp
+  );
+
+  const formatTooltipUpdate = (
+    sourceLabel: string,
+    timestamp: string | null | undefined
+  ): string | null => {
+    const full = formatLastUpdateArt(timestamp ?? null);
+    return full ? `${sourceLabel}: ${full} (ART)` : null;
+  };
 
   const quoteItems: QuoteViewItem[] = [
     {
@@ -269,6 +327,11 @@ export default function Today({
         isBaseLoading,
         baseAvailable
       ),
+      updatedAtLabel: baseAvailable ? bluelyticsShort : null,
+      updatedAtTitle: baseAvailable
+        ? formatTooltipUpdate("Bluelytics (cierre hábil)", bluelyticsTimestamp)
+        : null,
+      freshnessBadge: null,
     },
     {
       id: "blue",
@@ -289,6 +352,11 @@ export default function Today({
         isBaseLoading,
         baseAvailable
       ),
+      updatedAtLabel: baseAvailable ? bluelyticsShort : null,
+      updatedAtTitle: baseAvailable
+        ? formatTooltipUpdate("Bluelytics (cierre hábil)", bluelyticsTimestamp)
+        : null,
+      freshnessBadge: null,
     },
     {
       id: "crypto",
@@ -309,6 +377,11 @@ export default function Today({
         loading,
         cryptoAvailable
       ),
+      updatedAtLabel: cryptoAvailable ? cryptoShort : null,
+      updatedAtTitle: cryptoAvailable
+        ? formatTooltipUpdate("CriptoYa (24/7)", cryptoTimestamp)
+        : null,
+      freshnessBadge: cryptoAvailable && cryptoShort ? "24/7" : null,
     },
     {
       id: "mep",
@@ -329,6 +402,11 @@ export default function Today({
         isBaseLoading,
         mepAvailable
       ),
+      updatedAtLabel: mepAvailable ? mepShort : null,
+      updatedAtTitle: mepAvailable
+        ? formatTooltipUpdate("DolarApi", rates.mep?.updatedAt ?? dolarApiTimestamp)
+        : null,
+      freshnessBadge: null,
     },
     {
       id: "ccl",
@@ -349,6 +427,11 @@ export default function Today({
         isBaseLoading,
         cclAvailable
       ),
+      updatedAtLabel: cclAvailable ? cclShort : null,
+      updatedAtTitle: cclAvailable
+        ? formatTooltipUpdate("DolarApi", rates.ccl?.updatedAt ?? dolarApiTimestamp)
+        : null,
+      freshnessBadge: null,
     },
     {
       id: "tarjeta",
@@ -369,13 +452,43 @@ export default function Today({
         isBaseLoading,
         tarjetaAvailable
       ),
+      updatedAtLabel: tarjetaAvailable ? tarjetaShort : null,
+      updatedAtTitle: tarjetaAvailable
+        ? formatTooltipUpdate(
+            "DolarApi",
+            rates.tarjeta?.updatedAt ?? dolarApiTimestamp
+          )
+        : null,
+      freshnessBadge: null,
     },
   ];
 
   const brecha = hasLoaded
     ? calculateBrechaPercent(rates.oficial.value_sell, rates.blue.value_sell)
     : null;
-  const formattedLastUpdate = formatLastUpdateArt(rates.lastUpdate);
+  const freshnessParts: Array<{ id: string; text: string; title: string | null }> =
+    [];
+  if (bluelyticsShort) {
+    freshnessParts.push({
+      id: "bluelytics",
+      text: `Oficial/Blue (hábil): ${bluelyticsShort}`,
+      title: formatTooltipUpdate("Bluelytics", bluelyticsTimestamp),
+    });
+  }
+  if (cryptoShort) {
+    freshnessParts.push({
+      id: "criptoya",
+      text: `Cripto (24/7): ${cryptoShort}`,
+      title: formatTooltipUpdate("CriptoYa", cryptoTimestamp),
+    });
+  }
+  if (dolarApiShort) {
+    freshnessParts.push({
+      id: "dolarapi",
+      text: `MEP/CCL: ${dolarApiShort}`,
+      title: formatTooltipUpdate("DolarApi", dolarApiTimestamp),
+    });
+  }
 
   const sortedCryptoExchanges = useMemo(
     () => sortCryptoExchangesBySpread(rates.cryptoExchanges),
@@ -430,7 +543,7 @@ export default function Today({
             Cotización del dólar
           </Typography>
 
-          {brecha !== null || formattedLastUpdate ? (
+          {brecha !== null || freshnessParts.length > 0 ? (
             <Box
               sx={{
                 mt: 0.75,
@@ -438,7 +551,8 @@ export default function Today({
                 flexWrap: "wrap",
                 justifyContent: { xs: "center", md: "flex-start" },
                 alignItems: "center",
-                gap: { xs: 0.75, md: 1.25 },
+                rowGap: 0.4,
+                columnGap: { xs: 0.75, md: 1.1 },
                 color: "text.secondary",
                 fontVariantNumeric: "tabular-nums",
               }}
@@ -454,23 +568,37 @@ export default function Today({
                   </Box>
                 </Typography>
               ) : null}
-              {brecha !== null && formattedLastUpdate ? (
+              {freshnessParts.map((part, index) => (
                 <Box
-                  component="span"
-                  aria-hidden="true"
+                  key={part.id}
                   sx={{
-                    display: { xs: "none", sm: "inline" },
-                    color: "rgba(255, 255, 255, 0.3)",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: { xs: 0.75, md: 1.1 },
                   }}
                 >
-                  •
+                  {brecha !== null || index > 0 ? (
+                    <Box
+                      component="span"
+                      aria-hidden="true"
+                      sx={{
+                        display: { xs: "none", sm: "inline" },
+                        color: "rgba(255, 255, 255, 0.3)",
+                      }}
+                    >
+                      •
+                    </Box>
+                  ) : null}
+                  <Typography
+                    variant="body2"
+                    title={part.title ?? undefined}
+                    sx={{ fontSize: "0.82rem" }}
+                  >
+                    {part.text}
+                    {index === freshnessParts.length - 1 ? " (ART)" : ""}
+                  </Typography>
                 </Box>
-              ) : null}
-              {formattedLastUpdate ? (
-                <Typography variant="body2" sx={{ fontSize: "0.84rem" }}>
-                  Actualizado: {formattedLastUpdate} (ART)
-                </Typography>
-              ) : null}
+              ))}
             </Box>
           ) : null}
         </Box>

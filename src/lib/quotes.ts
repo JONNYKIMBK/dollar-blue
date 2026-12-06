@@ -2,6 +2,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import {
   ALLOWED_EXCHANGES,
   CRYPTO_EXCHANGES,
+  type ArgentinaDatosEntry,
   type BluelyticsLatestResponse,
   type BluelyticsQuote,
   type CriptoYaAllResponse,
@@ -15,16 +16,20 @@ import {
   type GraphPoint,
   type GraphTableRow,
   type QuoteRate,
+  type SourceTimestamps,
   type TodayRates,
   UPSTREAM_TIMEOUT_MS,
+  calculateBrechaPercent,
   createUnavailableCryptoExchanges,
   formatArtDate,
   formatUtcDate,
   isValidIsoDate,
   isWeekdayUtc,
   logApiError,
-  mapGraphTableToPoints,
+  normalizeEpochTimestamp,
+  normalizeIsoTimestamp,
   parseUtcDate,
+  pickLatestTimestamp,
   resolveExchange,
   serializeError,
 } from "@/lib/currency";
@@ -46,6 +51,8 @@ export const CACHE_TAGS = {
   criptoya: "criptoya",
   criptoyaAll: "criptoya-all",
   dolarApi: "dolarapi-dolares",
+  argentinaDatosCripto: "argentinadatos-cripto",
+  argentinaDatosBolsa: "argentinadatos-bolsa",
 } as const;
 
 export const QUOTES_CACHE_LIFE = {
@@ -98,6 +105,20 @@ function getDolarApiUrl(): string {
   return resolveEnvUrl("DOLAR_API_URL", "https://dolarapi.com/v1/dolares");
 }
 
+function getArgentinaDatosCriptoUrl(): string {
+  return resolveEnvUrl(
+    "ARGENTINADATOS_CRIPTO_URL",
+    "https://api.argentinadatos.com/v1/cotizaciones/dolares/cripto"
+  );
+}
+
+function getArgentinaDatosBolsaUrl(): string {
+  return resolveEnvUrl(
+    "ARGENTINADATOS_BOLSA_URL",
+    "https://api.argentinadatos.com/v1/cotizaciones/dolares/bolsa"
+  );
+}
+
 export interface NormalizedLatestQuote {
   oficial: BluelyticsQuote;
   blue: BluelyticsQuote;
@@ -110,6 +131,12 @@ export interface DailyHistoricalQuote {
 }
 
 export type HistoricalIndex = Record<string, DailyHistoricalQuote>;
+export type DailyQuoteIndex = Record<string, QuoteRate>;
+
+export interface HistoricalSeriesPayload {
+  data: GraphTableRow[];
+  points: GraphPoint[];
+}
 
 export type ServiceResult<T> =
   | { ok: true; data: T }
@@ -214,7 +241,7 @@ export function normalizeLatestQuote(
       value_sell: blueSell,
       value_buy: blueBuy,
     },
-    lastUpdate: payload.last_update ?? null,
+    lastUpdate: normalizeIsoTimestamp(payload.last_update),
   };
 }
 
@@ -247,6 +274,7 @@ export function normalizeCriptoYaAllQuotes(
         value_sell: 0,
         value_buy: 0,
         available: false,
+        updatedAt: null,
       };
     }
 
@@ -256,6 +284,7 @@ export function normalizeCriptoYaAllQuotes(
       value_sell: normalized.value_sell,
       value_buy: normalized.value_buy,
       available: true,
+      updatedAt: normalizeEpochTimestamp(raw?.time),
     };
   });
 }
@@ -276,6 +305,7 @@ export function normalizeDolarApiQuote(
   return {
     value_sell: venta,
     value_buy: compra !== null && compra > 0 ? compra : null,
+    updatedAt: normalizeIsoTimestamp(entry.fechaActualizacion),
   };
 }
 
@@ -348,6 +378,175 @@ export function buildHistoricalIndex(
   }
 
   return index;
+}
+
+export function buildArgentinaDatosIndex(
+  entries: ArgentinaDatosEntry[],
+  options: { weekdaysOnly: boolean }
+): DailyQuoteIndex {
+  const index: DailyQuoteIndex = {};
+
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object" || !entry.fecha) {
+      continue;
+    }
+    if (!isValidIsoDate(entry.fecha)) {
+      continue;
+    }
+    if (options.weekdaysOnly && !isWeekdayUtc(parseUtcDate(entry.fecha))) {
+      continue;
+    }
+
+    const venta = parseFiniteQuoteNumber(entry.venta);
+    if (venta === null || venta <= 0) {
+      continue;
+    }
+    const compra = parseFiniteQuoteNumber(entry.compra);
+    index[entry.fecha] = {
+      value_sell: venta,
+      value_buy: compra !== null && compra > 0 ? compra : null,
+    };
+  }
+
+  return index;
+}
+
+function resolveDefaultWindowStartDate(
+  endDate: string,
+  todayArt: string
+): string {
+  const isEndToday = endDate === todayArt;
+  const cursor = parseUtcDate(endDate);
+  let weekdaysFound = !isEndToday && isWeekdayUtc(cursor) ? 1 : 0;
+  let iterations = 0;
+
+  while (weekdaysFound < 30 && iterations < 90) {
+    cursor.setUTCDate(cursor.getUTCDate() - 1);
+    iterations++;
+    if (isWeekdayUtc(cursor)) {
+      weekdaysFound++;
+    }
+  }
+
+  return formatUtcDate(cursor);
+}
+
+export function buildHistoricalPoints(params: {
+  index: HistoricalIndex;
+  cryptoIndex?: DailyQuoteIndex;
+  mepIndex?: DailyQuoteIndex;
+  startDate?: string;
+  endDate: string;
+  todayArt: string;
+  todayLatest: NormalizedLatestQuote | null;
+  todayCrypto: BluelyticsQuote | null;
+  todayMep?: QuoteRate | null;
+}): GraphPoint[] {
+  const {
+    index,
+    cryptoIndex = {},
+    mepIndex = {},
+    startDate,
+    endDate,
+    todayArt,
+    todayLatest,
+    todayCrypto,
+    todayMep = null,
+  } = params;
+
+  const effectiveStart =
+    startDate ?? resolveDefaultWindowStartDate(endDate, todayArt);
+  const dates = new Set<string>();
+
+  for (const day of Object.keys(index)) {
+    if (day >= effectiveStart && day <= endDate) {
+      dates.add(day);
+    }
+  }
+  for (const day of Object.keys(cryptoIndex)) {
+    if (day >= effectiveStart && day <= endDate) {
+      dates.add(day);
+    }
+  }
+  for (const day of Object.keys(mepIndex)) {
+    if (day >= effectiveStart && day <= endDate) {
+      dates.add(day);
+    }
+  }
+
+  const todayInRange = effectiveStart <= todayArt && endDate >= todayArt;
+  const isTodayWeekday = isWeekdayUtc(parseUtcDate(todayArt));
+  const hasLiveCrypto =
+    todayCrypto !== null &&
+    Number.isFinite(todayCrypto.value_sell) &&
+    todayCrypto.value_sell > 0;
+
+  if (todayInRange) {
+    if (
+      (isTodayWeekday && (todayLatest || todayMep)) ||
+      hasLiveCrypto
+    ) {
+      dates.add(todayArt);
+    }
+  }
+
+  const sortedDates = [...dates].sort();
+
+  return sortedDates.map((day) => {
+    const isToday = day === todayArt;
+    const baseQuotes =
+      index[day] ??
+      (isToday && isTodayWeekday && todayLatest
+        ? { oficial: todayLatest.oficial, blue: todayLatest.blue }
+        : null);
+
+    const cryptoQuote =
+      cryptoIndex[day] ??
+      (isToday && hasLiveCrypto && todayCrypto
+        ? {
+            value_sell: todayCrypto.value_sell,
+            value_buy:
+              Number.isFinite(todayCrypto.value_buy) &&
+              todayCrypto.value_buy > 0
+                ? todayCrypto.value_buy
+                : null,
+          }
+        : null);
+
+    const mepQuote =
+      mepIndex[day] ??
+      (isToday && isTodayWeekday && todayMep ? todayMep : null);
+
+    const oficialSell = baseQuotes?.oficial.value_sell ?? null;
+    const oficialBuy = baseQuotes?.oficial.value_buy ?? null;
+    const blueSell = baseQuotes?.blue.value_sell ?? null;
+    const blueBuy = baseQuotes?.blue.value_buy ?? null;
+
+    return {
+      date: day,
+      oficialSell,
+      oficialBuy,
+      blueSell,
+      blueBuy,
+      cryptoSell: cryptoQuote?.value_sell ?? null,
+      cryptoBuy: cryptoQuote?.value_buy ?? null,
+      mepSell: mepQuote?.value_sell ?? null,
+      mepBuy: mepQuote?.value_buy ?? null,
+      brechaSell: calculateBrechaPercent(oficialSell, blueSell),
+    };
+  });
+}
+
+function pointsToTableRows(points: GraphPoint[]): GraphDataRow[] {
+  return points.map((point) => [
+    point.date,
+    point.oficialSell,
+    point.oficialBuy,
+    point.blueSell,
+    point.blueBuy,
+    point.cryptoSell ?? 0,
+    point.cryptoBuy ?? 0,
+  ]);
 }
 
 export function buildHistoricalRows(params: {
@@ -578,10 +777,60 @@ export async function getHistoricalIndex(): Promise<HistoricalIndex> {
   return buildHistoricalIndex(payload as EvolutionEntry[]);
 }
 
+export async function getArgentinaDatosCriptoHistory(): Promise<DailyQuoteIndex> {
+  "use cache";
+  cacheLife(HISTORICAL_CACHE_LIFE);
+  cacheTag(CACHE_TAGS.argentinaDatosCripto);
+
+  const response = await fetch(getArgentinaDatosCriptoUrl(), {
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+  });
+
+  if (!response.ok) {
+    throw new Error(`ArgentinaDatos cripto HTTP ${response.status}`);
+  }
+
+  const payload = (await response.json()) as unknown;
+  if (!Array.isArray(payload)) {
+    throw new Error("Invalid cripto payload from ArgentinaDatos");
+  }
+
+  return buildArgentinaDatosIndex(payload as ArgentinaDatosEntry[], {
+    weekdaysOnly: false,
+  });
+}
+
+export async function getArgentinaDatosMepHistory(): Promise<DailyQuoteIndex> {
+  "use cache";
+  cacheLife(HISTORICAL_CACHE_LIFE);
+  cacheTag(CACHE_TAGS.argentinaDatosBolsa);
+
+  const response = await fetch(getArgentinaDatosBolsaUrl(), {
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+  });
+
+  if (!response.ok) {
+    throw new Error(`ArgentinaDatos bolsa HTTP ${response.status}`);
+  }
+
+  const payload = (await response.json()) as unknown;
+  if (!Array.isArray(payload)) {
+    throw new Error("Invalid bolsa payload from ArgentinaDatos");
+  }
+
+  return buildArgentinaDatosIndex(payload as ArgentinaDatosEntry[], {
+    weekdaysOnly: true,
+  });
+}
+
 function selectCryptoQuote(
   cryptoExchanges: CryptoExchangeQuote[],
   exchange: CryptoExchangeId
-): { crypto: BluelyticsQuote; cryptoAvailable: boolean } {
+): {
+  crypto: BluelyticsQuote;
+  cryptoAvailable: boolean;
+  cryptoUpdatedAt: string | null;
+} {
   const selected = cryptoExchanges.find((item) => item.exchange === exchange);
   if (selected && selected.available) {
     return {
@@ -590,11 +839,36 @@ function selectCryptoQuote(
         value_buy: selected.value_buy,
       },
       cryptoAvailable: true,
+      cryptoUpdatedAt: selected.updatedAt ?? null,
     };
   }
+
+  const fallbackUpdatedAt = pickLatestTimestamp(
+    cryptoExchanges
+      .filter((item) => item.available)
+      .map((item) => item.updatedAt)
+  );
+
   return {
     crypto: { value_sell: 0, value_buy: 0 },
     cryptoAvailable: false,
+    cryptoUpdatedAt: fallbackUpdatedAt,
+  };
+}
+
+function buildSourceTimestamps(
+  bluelyticsLastUpdate: string | null,
+  cryptoUpdatedAt: string | null,
+  dolarApiRates: DolarApiRates
+): SourceTimestamps {
+  return {
+    bluelytics: bluelyticsLastUpdate,
+    criptoya: cryptoUpdatedAt,
+    dolarApi: pickLatestTimestamp([
+      dolarApiRates.mep?.updatedAt,
+      dolarApiRates.ccl?.updatedAt,
+      dolarApiRates.tarjeta?.updatedAt,
+    ]),
   };
 }
 
@@ -644,9 +918,14 @@ export async function getTodayRates(
     });
   }
 
-  const { crypto, cryptoAvailable } = selectCryptoQuote(
+  const { crypto, cryptoAvailable, cryptoUpdatedAt } = selectCryptoQuote(
     cryptoExchanges,
     exchange
+  );
+  const sourceTimestamps = buildSourceTimestamps(
+    bluelyticsResult.value.lastUpdate,
+    cryptoUpdatedAt,
+    dolarApiRates
   );
 
   return {
@@ -662,6 +941,7 @@ export async function getTodayRates(
       exchange,
       cryptoAvailable,
       lastUpdate: bluelyticsResult.value.lastUpdate,
+      sourceTimestamps,
     },
   };
 }
@@ -716,7 +996,7 @@ export async function getHistoricalRates(
   let todayCrypto: BluelyticsQuote | null = null;
   if (criptoResult.status === "fulfilled") {
     todayCrypto = criptoResult.value;
-  } else if (needsToday && exchange) {
+  } else if (includesToday && exchange) {
     logApiError(logRoute, "Failed to fetch CriptoYa quotes", {
       exchange,
       error: serializeError(criptoResult.reason),
@@ -738,6 +1018,128 @@ export async function getHistoricalRates(
   };
 }
 
+export async function getHistoricalSeries(
+  params: HistoricalRatesParams = {}
+): Promise<ServiceResult<HistoricalSeriesPayload>> {
+  const logRoute = params.logRoute ?? "/api/graph";
+  const todayArt = params.todayArt ?? formatArtDate(new Date());
+  const startDate = params.startDate;
+  const endDate = params.endDate ?? todayArt;
+  const exchange =
+    params.exchange && ALLOWED_EXCHANGES.has(params.exchange)
+      ? params.exchange
+      : undefined;
+  const isEndToday = endDate === todayArt;
+  const isTodayWeekday = isWeekdayUtc(parseUtcDate(todayArt));
+  const needsToday = !startDate && isEndToday && isTodayWeekday;
+  const includesToday =
+    (!startDate && isEndToday) ||
+    (Boolean(startDate) && startDate! <= todayArt && endDate >= todayArt);
+
+  const [
+    indexResult,
+    todayResult,
+    criptoTodayResult,
+    dolarApiResult,
+    criptoHistoryResult,
+    mepHistoryResult,
+  ] = await Promise.allSettled([
+    getHistoricalIndex(),
+    includesToday && isTodayWeekday ? getBluelyticsLatest() : Promise.resolve(null),
+    includesToday && exchange
+      ? getCriptoYaQuote(exchange)
+      : Promise.resolve(null),
+    includesToday && isTodayWeekday ? getDolarApiDolares() : Promise.resolve(null),
+    getArgentinaDatosCriptoHistory(),
+    getArgentinaDatosMepHistory(),
+  ]);
+
+  if (
+    indexResult.status !== "fulfilled" ||
+    (needsToday && todayResult.status !== "fulfilled")
+  ) {
+    logApiError(logRoute, "Failed to fetch Bluelytics historical data", {
+      startDate: startDate ?? null,
+      endDate,
+      historicError:
+        indexResult.status === "rejected"
+          ? serializeError(indexResult.reason)
+          : undefined,
+      todayError:
+        todayResult.status === "rejected"
+          ? serializeError(todayResult.reason)
+          : undefined,
+    });
+    return {
+      ok: false,
+      error: "No se pudo obtener el histórico de cotizaciones.",
+    };
+  }
+
+  let todayCrypto: BluelyticsQuote | null = null;
+  if (criptoTodayResult.status === "fulfilled") {
+    todayCrypto = criptoTodayResult.value;
+  } else if (includesToday && exchange) {
+    logApiError(logRoute, "Failed to fetch CriptoYa quotes", {
+      exchange,
+      error: serializeError(criptoTodayResult.reason),
+    });
+  }
+
+  let todayMep: QuoteRate | null = null;
+  if (dolarApiResult.status === "fulfilled") {
+    todayMep = dolarApiResult.value?.mep ?? null;
+  } else if (includesToday && isTodayWeekday) {
+    logApiError(logRoute, "Failed to fetch DolarApi quotes for historical series", {
+      startDate: startDate ?? null,
+      endDate,
+      error: serializeError(dolarApiResult.reason),
+    });
+  }
+
+  let cryptoIndex: DailyQuoteIndex = {};
+  if (criptoHistoryResult.status === "fulfilled") {
+    cryptoIndex = criptoHistoryResult.value;
+  } else {
+    logApiError(logRoute, "Failed to fetch ArgentinaDatos cripto history", {
+      startDate: startDate ?? null,
+      endDate,
+      error: serializeError(criptoHistoryResult.reason),
+    });
+  }
+
+  let mepIndex: DailyQuoteIndex = {};
+  if (mepHistoryResult.status === "fulfilled") {
+    mepIndex = mepHistoryResult.value;
+  } else {
+    logApiError(logRoute, "Failed to fetch ArgentinaDatos bolsa history", {
+      startDate: startDate ?? null,
+      endDate,
+      error: serializeError(mepHistoryResult.reason),
+    });
+  }
+
+  const points = buildHistoricalPoints({
+    index: indexResult.value,
+    cryptoIndex,
+    mepIndex,
+    startDate,
+    endDate,
+    todayArt,
+    todayLatest: todayResult.status === "fulfilled" ? todayResult.value : null,
+    todayCrypto,
+    todayMep,
+  });
+
+  return {
+    ok: true,
+    data: {
+      data: [GRAPH_HEADER_ROW, ...pointsToTableRows(points)],
+      points,
+    },
+  };
+}
+
 export async function getInitialDashboardData(
   input: string | InitialDashboardParams
 ): Promise<InitialDashboardData> {
@@ -748,13 +1150,21 @@ export async function getInitialDashboardData(
   const startDate = params.startDate;
   const endDate = params.endDate ?? todayArt;
 
-  const [latestResult, criptoAllResult, dolarApiResult, indexResult] =
-    await Promise.allSettled([
-      getBluelyticsLatest(),
-      getCriptoYaAllQuotes(),
-      getDolarApiDolares(),
-      getHistoricalIndex(),
-    ]);
+  const [
+    latestResult,
+    criptoAllResult,
+    dolarApiResult,
+    indexResult,
+    criptoHistoryResult,
+    mepHistoryResult,
+  ] = await Promise.allSettled([
+    getBluelyticsLatest(),
+    getCriptoYaAllQuotes(),
+    getDolarApiDolares(),
+    getHistoricalIndex(),
+    getArgentinaDatosCriptoHistory(),
+    getArgentinaDatosMepHistory(),
+  ]);
 
   let cryptoExchanges: CryptoExchangeQuote[] =
     createUnavailableCryptoExchanges();
@@ -778,7 +1188,27 @@ export async function getInitialDashboardData(
     });
   }
 
-  const { crypto, cryptoAvailable } = selectCryptoQuote(
+  let cryptoIndex: DailyQuoteIndex = {};
+  if (criptoHistoryResult.status === "fulfilled") {
+    cryptoIndex = criptoHistoryResult.value;
+  } else {
+    logApiError("/", "Failed to fetch initial ArgentinaDatos cripto history", {
+      todayArt,
+      error: serializeError(criptoHistoryResult.reason),
+    });
+  }
+
+  let mepIndex: DailyQuoteIndex = {};
+  if (mepHistoryResult.status === "fulfilled") {
+    mepIndex = mepHistoryResult.value;
+  } else {
+    logApiError("/", "Failed to fetch initial ArgentinaDatos bolsa history", {
+      todayArt,
+      error: serializeError(mepHistoryResult.reason),
+    });
+  }
+
+  const { crypto, cryptoAvailable, cryptoUpdatedAt } = selectCryptoQuote(
     cryptoExchanges,
     exchange
   );
@@ -798,6 +1228,11 @@ export async function getInitialDashboardData(
       exchange,
       cryptoAvailable,
       lastUpdate: todayLatest.lastUpdate,
+      sourceTimestamps: buildSourceTimestamps(
+        todayLatest.lastUpdate,
+        cryptoUpdatedAt,
+        dolarApiRates
+      ),
     };
   } else if (latestResult.status === "rejected") {
     logApiError("/", "Failed to fetch initial Bluelytics latest quotes", {
@@ -807,20 +1242,23 @@ export async function getInitialDashboardData(
   }
 
   let graphPoints: GraphPoint[] | null = null;
-  const needsTodayForGraph = !startDate && endDate === todayArt;
+  const needsTodayForGraph =
+    !startDate && endDate === todayArt && isWeekdayUtc(parseUtcDate(todayArt));
   if (
     indexResult.status === "fulfilled" &&
     (!needsTodayForGraph || todayLatest)
   ) {
-    const rows = buildHistoricalRows({
+    graphPoints = buildHistoricalPoints({
       index: indexResult.value,
+      cryptoIndex,
+      mepIndex,
       startDate,
       endDate,
       todayArt,
       todayLatest,
       todayCrypto: cryptoAvailable ? crypto : null,
+      todayMep: dolarApiRates.mep,
     });
-    graphPoints = mapGraphTableToPoints([GRAPH_HEADER_ROW, ...rows]);
   } else {
     logApiError("/", "Failed to fetch initial historical quotes", {
       todayArt,

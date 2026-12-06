@@ -48,6 +48,8 @@ export default defineConfig({
         CRIPTOYA_ALL_URL: `${MOCK_UPSTREAM_BASE}/api/usdt/ars/0.1`,
         CRIPTOYA_EXCHANGE_BASE_URL: `${MOCK_UPSTREAM_BASE}/api`,
         DOLAR_API_URL: `${MOCK_UPSTREAM_BASE}/v1/dolares`,
+        ARGENTINADATOS_CRIPTO_URL: `${MOCK_UPSTREAM_BASE}/v1/cotizaciones/dolares/cripto`,
+        ARGENTINADATOS_BOLSA_URL: `${MOCK_UPSTREAM_BASE}/v1/cotizaciones/dolares/bolsa`,
       },
     },
   ],

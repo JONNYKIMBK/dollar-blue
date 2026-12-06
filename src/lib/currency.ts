@@ -28,6 +28,24 @@ export type GraphRangePreset = (typeof GRAPH_RANGE_PRESETS)[number]["id"];
 
 export type GraphSeries = "sell" | "buy" | "brecha";
 
+export const GRAPH_QUOTE_OPTIONS = [
+  { id: "oficial", label: "Oficial", color: "#4ade80" },
+  { id: "blue", label: "Blue", color: "#6ea8fe" },
+  { id: "crypto", label: "Cripto", color: "#facc15" },
+  { id: "mep", label: "MEP", color: "#c084fc" },
+] as const;
+
+export type GraphQuoteId = (typeof GRAPH_QUOTE_OPTIONS)[number]["id"];
+
+export const DEFAULT_GRAPH_QUOTES: readonly GraphQuoteId[] = [
+  "oficial",
+  "blue",
+];
+
+const ALLOWED_GRAPH_QUOTES: ReadonlySet<string> = new Set(
+  GRAPH_QUOTE_OPTIONS.map((item) => item.id)
+);
+
 export type ConversionDirection = "usd-to-ars" | "ars-to-usd";
 
 export interface BluelyticsQuote {
@@ -38,6 +56,20 @@ export interface BluelyticsQuote {
 export interface QuoteRate {
   value_sell: number;
   value_buy: number | null;
+  updatedAt?: string | null;
+}
+
+export interface SourceTimestamps {
+  bluelytics: string | null;
+  criptoya: string | null;
+  dolarApi: string | null;
+}
+
+export interface ArgentinaDatosEntry {
+  casa?: string;
+  compra?: number | null;
+  venta?: number | null;
+  fecha?: string;
 }
 
 export interface BluelyticsLatestResponse {
@@ -70,6 +102,7 @@ export interface EvolutionEntry {
 export interface CriptoYaResponse {
   ask?: number;
   bid?: number;
+  time?: number;
 }
 
 export type CriptoYaAllResponse = Record<string, CriptoYaResponse>;
@@ -80,6 +113,7 @@ export interface CryptoExchangeQuote {
   value_sell: number;
   value_buy: number;
   available: boolean;
+  updatedAt?: string | null;
 }
 
 export interface CryptoExchangeHighlights {
@@ -100,35 +134,55 @@ export interface TodayRates {
   exchange: CryptoExchangeId;
   cryptoAvailable: boolean;
   lastUpdate: string | null;
+  sourceTimestamps?: SourceTimestamps;
 }
 
 export type GraphDataRow = [
   string,
-  number,
-  number,
-  number,
-  number,
-  number,
-  number,
+  number | null,
+  number | null,
+  number | null,
+  number | null,
+  number | null,
+  number | null,
 ];
 
 export type GraphTableRow = string[] | GraphDataRow;
 
 export interface GraphPoint {
   date: string;
-  oficialSell: number;
-  oficialBuy: number;
-  blueSell: number;
-  blueBuy: number;
+  oficialSell: number | null;
+  oficialBuy: number | null;
+  blueSell: number | null;
+  blueBuy: number | null;
+  cryptoSell: number | null;
+  cryptoBuy: number | null;
+  mepSell: number | null;
+  mepBuy: number | null;
   brechaSell: number | null;
+}
+
+function parseNullableCell(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") {
+    return null;
+  }
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+function parsePositiveNullableCell(value: unknown): number | null {
+  const numeric = parseNullableCell(value);
+  return numeric !== null && numeric > 0 ? numeric : null;
 }
 
 export function mapGraphTableToPoints(rows: GraphTableRow[]): GraphPoint[] {
   return rows.slice(1).map((row) => {
-    const oficialSell = Number(row[1]);
-    const oficialBuy = Number(row[2]);
-    const blueSell = Number(row[3]);
-    const blueBuy = Number(row[4]);
+    const oficialSell = parseNullableCell(row[1]);
+    const oficialBuy = parseNullableCell(row[2]);
+    const blueSell = parseNullableCell(row[3]);
+    const blueBuy = parseNullableCell(row[4]);
+    const cryptoSell = parsePositiveNullableCell(row[5]);
+    const cryptoBuy = parsePositiveNullableCell(row[6]);
 
     return {
       date: String(row[0]),
@@ -136,6 +190,10 @@ export function mapGraphTableToPoints(rows: GraphTableRow[]): GraphPoint[] {
       oficialBuy,
       blueSell,
       blueBuy,
+      cryptoSell,
+      cryptoBuy,
+      mepSell: null,
+      mepBuy: null,
       brechaSell: calculateBrechaPercent(oficialSell, blueSell),
     };
   });
@@ -158,6 +216,15 @@ const artDateTimeFormatter = new Intl.DateTimeFormat("es-AR", {
   day: "2-digit",
   month: "2-digit",
   year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+});
+
+const artShortDateTimeFormatter = new Intl.DateTimeFormat("es-AR", {
+  timeZone: ARGENTINA_TIME_ZONE,
+  day: "2-digit",
+  month: "2-digit",
   hour: "2-digit",
   minute: "2-digit",
   hour12: false,
@@ -190,6 +257,37 @@ export function resolveGraphSeries(
     return raw;
   }
   return "sell";
+}
+
+export function resolveGraphQuotes(
+  raw: string | null | undefined
+): GraphQuoteId[] {
+  if (!raw) {
+    return [...DEFAULT_GRAPH_QUOTES];
+  }
+
+  const selected = new Set<GraphQuoteId>();
+  for (const part of raw.split(",")) {
+    const normalized = part.trim().toLowerCase();
+    if (ALLOWED_GRAPH_QUOTES.has(normalized)) {
+      selected.add(normalized as GraphQuoteId);
+    }
+  }
+
+  if (selected.size === 0) {
+    return [...DEFAULT_GRAPH_QUOTES];
+  }
+
+  return GRAPH_QUOTE_OPTIONS.map((option) => option.id).filter((id) =>
+    selected.has(id)
+  );
+}
+
+export function isDefaultGraphQuotes(quotes: readonly GraphQuoteId[]): boolean {
+  return (
+    quotes.length === DEFAULT_GRAPH_QUOTES.length &&
+    quotes.every((id, index) => id === DEFAULT_GRAPH_QUOTES[index])
+  );
 }
 
 export function resolveGraphRangePreset(
@@ -333,6 +431,7 @@ export function createUnavailableCryptoExchanges(): CryptoExchangeQuote[] {
     value_sell: 0,
     value_buy: 0,
     available: false,
+    updatedAt: null,
   }));
 }
 
@@ -390,10 +489,12 @@ export function parseUsdAmountInput(raw: string): number | null {
 }
 
 export function calculateBrechaPercent(
-  oficialSell: number,
-  blueSell: number
+  oficialSell: number | null,
+  blueSell: number | null
 ): number | null {
   if (
+    oficialSell === null ||
+    blueSell === null ||
     !Number.isFinite(oficialSell) ||
     !Number.isFinite(blueSell) ||
     oficialSell <= 0
@@ -418,6 +519,63 @@ export function calculateCryptoSpreadPercent(
   return ((valueSell - valueBuy) / valueBuy) * 100;
 }
 
+export function normalizeIsoTimestamp(value: unknown): string | null {
+  if (typeof value !== "string") {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed === "") {
+    return null;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function normalizeEpochTimestamp(value: unknown): string | null {
+  let numeric: number;
+  if (typeof value === "number") {
+    numeric = value;
+  } else if (typeof value === "string" && value.trim() !== "") {
+    numeric = Number(value);
+  } else {
+    return null;
+  }
+
+  if (!Number.isFinite(numeric) || numeric <= 0) {
+    return null;
+  }
+
+  const ms = numeric >= 1e12 ? numeric : numeric * 1000;
+  const parsed = new Date(ms);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  return parsed.toISOString();
+}
+
+export function pickLatestTimestamp(
+  timestamps: readonly (string | null | undefined)[]
+): string | null {
+  let latest: string | null = null;
+  let latestMs = Number.NEGATIVE_INFINITY;
+
+  for (const candidate of timestamps) {
+    if (!candidate) {
+      continue;
+    }
+    const ms = Date.parse(candidate);
+    if (!Number.isNaN(ms) && ms > latestMs) {
+      latestMs = ms;
+      latest = candidate;
+    }
+  }
+
+  return latest;
+}
+
 export function formatLastUpdateArt(isoTimestamp: string | null): string | null {
   if (!isoTimestamp) {
     return null;
@@ -427,6 +585,27 @@ export function formatLastUpdateArt(isoTimestamp: string | null): string | null 
     return null;
   }
   return artDateTimeFormatter.format(parsed);
+}
+
+export function formatShortUpdateArt(
+  isoTimestamp: string | null | undefined
+): string | null {
+  if (!isoTimestamp) {
+    return null;
+  }
+  const parsed = new Date(isoTimestamp);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  const parts = artShortDateTimeFormatter.formatToParts(parsed);
+  const day = parts.find((part) => part.type === "day")?.value ?? "";
+  const month = parts.find((part) => part.type === "month")?.value ?? "";
+  const hour = parts.find((part) => part.type === "hour")?.value ?? "";
+  const minute = parts.find((part) => part.type === "minute")?.value ?? "";
+  if (!day || !month || !hour || !minute) {
+    return null;
+  }
+  return `${day.padStart(2, "0")}/${month.padStart(2, "0")} ${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
 }
 
 export function serializeError(error: unknown): Record<string, unknown> {

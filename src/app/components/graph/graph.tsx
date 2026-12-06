@@ -21,13 +21,17 @@ import {
   Typography,
 } from "@mui/material";
 import {
+  DEFAULT_GRAPH_QUOTES,
+  GRAPH_QUOTE_OPTIONS,
   GRAPH_RANGE_PRESETS,
   type GraphPoint,
+  type GraphQuoteId,
   type GraphRangePreset,
   type GraphSeries,
   type GraphTableRow,
   computePresetDateRange,
   formatArtDate,
+  isDefaultGraphQuotes,
   mapGraphTableToPoints,
 } from "@/lib/currency";
 import { DASHBOARD_MAX_WIDTH, SURFACE_COLORS } from "@/lib/layout";
@@ -88,6 +92,19 @@ function validateDateRange(
   return "";
 }
 
+function formatSpanishList(items: string[]): string {
+  if (items.length === 0) {
+    return "";
+  }
+  if (items.length === 1) {
+    return items[0] ?? "";
+  }
+  if (items.length === 2) {
+    return `${items[0]} y ${items[1]}`;
+  }
+  return `${items.slice(0, -1).join(", ")} y ${items[items.length - 1]}`;
+}
+
 const subscribeNoop = () => () => {};
 const getArtTodaySnapshot = () => formatArtDate();
 const getEmptySnapshot = () => "";
@@ -98,6 +115,7 @@ interface GraphProps {
   initialEndDate?: string;
   initialPreset?: GraphRangePreset | null;
   initialSeries?: GraphSeries;
+  initialQuotes?: GraphQuoteId[];
 }
 
 export default function Graph({
@@ -106,6 +124,7 @@ export default function Graph({
   initialEndDate = "",
   initialPreset = null,
   initialSeries = "sell",
+  initialQuotes = [...DEFAULT_GRAPH_QUOTES],
 }: GraphProps) {
   const [data, setData] = useState<GraphPoint[]>(initialData ?? []);
   const [startDate, setStartDate] = useState(initialStartDate);
@@ -114,6 +133,8 @@ export default function Graph({
     initialPreset
   );
   const [series, setSeries] = useState<GraphSeries>(initialSeries);
+  const [selectedQuotes, setSelectedQuotes] =
+    useState<GraphQuoteId[]>(initialQuotes);
   const [loading, setLoading] = useState(!initialData);
   const [shouldFetch, setShouldFetch] = useState(!initialData);
   const [fetchError, setFetchError] = useState("");
@@ -192,6 +213,24 @@ export default function Graph({
     });
   };
 
+  const handleQuotesChange = (
+    _event: React.MouseEvent<HTMLElement>,
+    nextQuotes: GraphQuoteId[]
+  ) => {
+    if (!nextQuotes || nextQuotes.length === 0) {
+      return;
+    }
+    const nextSet = new Set(nextQuotes);
+    const ordered = GRAPH_QUOTE_OPTIONS.map((option) => option.id).filter(
+      (id) => nextSet.has(id)
+    );
+    track("graph_quotes_change", { quotes: ordered.join(",") });
+    setSelectedQuotes(ordered);
+    updateQueryParams({
+      quotes: isDefaultGraphQuotes(ordered) ? null : ordered.join(","),
+    });
+  };
+
   const handleReset = () => {
     const hadDates =
       startDate !== "" || endDate !== "" || activePreset !== null;
@@ -244,9 +283,10 @@ export default function Graph({
 
         const todayGraph = (await response.json()) as {
           data: GraphTableRow[];
+          points?: GraphPoint[];
         };
 
-        setData(mapGraphTableToPoints(todayGraph.data));
+        setData(todayGraph.points ?? mapGraphTableToPoints(todayGraph.data));
         setShouldFetch(false);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
@@ -269,6 +309,55 @@ export default function Graph({
   const isLoading = loading && !validationError;
   const isBrecha = series === "brecha";
   const isBuy = series === "buy";
+
+  const showOficial = selectedQuotes.includes("oficial");
+  const showBlue = selectedQuotes.includes("blue");
+  const showCrypto = selectedQuotes.includes("crypto");
+  const showMep = selectedQuotes.includes("mep");
+
+  const hasCryptoPoints = useMemo(
+    () =>
+      data.some((point) =>
+        isBuy ? point.cryptoBuy !== null : point.cryptoSell !== null
+      ),
+    [data, isBuy]
+  );
+
+  const hasMepPoints = useMemo(
+    () =>
+      data.some((point) =>
+        isBuy ? point.mepBuy !== null : point.mepSell !== null
+      ),
+    [data, isBuy]
+  );
+
+  const chartData = useMemo(
+    () =>
+      data.filter((point) => {
+        if (isBrecha) {
+          return point.brechaSell !== null;
+        }
+        return (
+          (showOficial &&
+            (isBuy ? point.oficialBuy !== null : point.oficialSell !== null)) ||
+          (showBlue &&
+            (isBuy ? point.blueBuy !== null : point.blueSell !== null)) ||
+          (showCrypto &&
+            (isBuy ? point.cryptoBuy !== null : point.cryptoSell !== null)) ||
+          (showMep &&
+            (isBuy ? point.mepBuy !== null : point.mepSell !== null))
+        );
+      }),
+    [data, isBrecha, isBuy, showBlue, showCrypto, showMep, showOficial]
+  );
+
+  const activeQuoteLabels = GRAPH_QUOTE_OPTIONS.filter((option) =>
+    selectedQuotes.includes(option.id)
+  ).map((option) => option.label.toLowerCase());
+
+  const chartAriaLabel = isBrecha
+    ? "Gráfico histórico de brecha porcentual entre dólar blue y oficial"
+    : `Gráfico histórico de cotización de ${isBuy ? "compra" : "venta"} del dólar ${formatSpanishList(activeQuoteLabels)}`;
 
   return (
     <Box
@@ -381,6 +470,89 @@ export default function Graph({
           </ToggleButtonGroup>
         </Box>
 
+        <Box
+          sx={{
+            display: "flex",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 1,
+            minHeight: 36,
+            mb: displayError ? 1.5 : 2,
+          }}
+        >
+          {isBrecha ? (
+            <Typography
+              variant="caption"
+              sx={{ color: "text.secondary", fontWeight: 500 }}
+            >
+              Brecha porcentual: Blue vs. Oficial
+            </Typography>
+          ) : (
+            <Box
+              sx={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: 1,
+              }}
+            >
+              <Typography
+                variant="caption"
+                sx={{ color: "text.secondary", fontWeight: 500 }}
+              >
+                Cotizaciones:
+              </Typography>
+              <ToggleButtonGroup
+                value={selectedQuotes}
+                onChange={handleQuotesChange}
+                size="small"
+                aria-label="Cotizaciones visibles en el gráfico"
+              >
+                {GRAPH_QUOTE_OPTIONS.map((option) => (
+                  <ToggleButton
+                    key={option.id}
+                    value={option.id}
+                    sx={{ gap: 0.75, px: 1.25 }}
+                  >
+                    <Box
+                      component="span"
+                      aria-hidden="true"
+                      sx={{
+                        width: 8,
+                        height: 8,
+                        borderRadius: "50%",
+                        backgroundColor: option.color,
+                        flexShrink: 0,
+                      }}
+                    />
+                    <span>{option.label}</span>
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+            </Box>
+          )}
+
+          {!isBrecha &&
+          !isLoading &&
+          data.length > 0 &&
+          ((showCrypto && !hasCryptoPoints) || (showMep && !hasMepPoints)) ? (
+            <Typography
+              variant="caption"
+              role="status"
+              aria-live="polite"
+              sx={{ color: "text.secondary" }}
+            >
+              Sin datos históricos de{" "}
+              {formatSpanishList([
+                ...(showCrypto && !hasCryptoPoints ? ["Cripto"] : []),
+                ...(showMep && !hasMepPoints ? ["MEP"] : []),
+              ])}{" "}
+              para este rango.
+            </Typography>
+          ) : null}
+        </Box>
+
         {displayError ? (
           <Box
             sx={{
@@ -420,21 +592,15 @@ export default function Graph({
             justifyContent: "center",
           }}
         >
-        {data.length > 0 ? (
+        {chartData.length > 0 ? (
           <Box
             role="img"
-            aria-label={
-              isBrecha
-                ? "Gráfico histórico de brecha porcentual entre dólar blue y oficial"
-                : isBuy
-                  ? "Gráfico histórico de cotización de compra del dólar oficial y blue"
-                  : "Gráfico histórico de cotización de venta del dólar oficial y blue"
-            }
+            aria-label={chartAriaLabel}
             sx={{ width: "100%", height: `${CHART_HEIGHT}px` }}
           >
             <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
               <LineChart
-                data={data}
+                data={chartData}
                 margin={{ top: 16, right: 20, left: 8, bottom: 8 }}
               >
                 <CartesianGrid
@@ -447,7 +613,7 @@ export default function Graph({
                   tick={{ fill: "#d1d5db", fontSize: 12 }}
                   minTickGap={32}
                   tickFormatter={(value: string) =>
-                    formatAxisDate(value, data.length)
+                    formatAxisDate(value, chartData.length)
                   }
                 />
                 <YAxis
@@ -509,24 +675,54 @@ export default function Graph({
                   />
                 ) : (
                   <>
-                    <Line
-                      type="linear"
-                      dataKey={isBuy ? "oficialBuy" : "oficialSell"}
-                      name={isBuy ? "Oficial compra" : "Oficial venta"}
-                      stroke="#4ade80"
-                      strokeWidth={2}
-                      dot={false}
-                      isAnimationActive={false}
-                    />
-                    <Line
-                      type="linear"
-                      dataKey={isBuy ? "blueBuy" : "blueSell"}
-                      name={isBuy ? "Blue compra" : "Blue venta"}
-                      stroke="#6ea8fe"
-                      strokeWidth={2}
-                      dot={false}
-                      isAnimationActive={false}
-                    />
+                    {showOficial ? (
+                      <Line
+                        type="linear"
+                        dataKey={isBuy ? "oficialBuy" : "oficialSell"}
+                        name={isBuy ? "Oficial compra" : "Oficial venta"}
+                        stroke="#4ade80"
+                        strokeWidth={2}
+                        dot={false}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                    ) : null}
+                    {showBlue ? (
+                      <Line
+                        type="linear"
+                        dataKey={isBuy ? "blueBuy" : "blueSell"}
+                        name={isBuy ? "Blue compra" : "Blue venta"}
+                        stroke="#6ea8fe"
+                        strokeWidth={2}
+                        dot={false}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                    ) : null}
+                    {showCrypto ? (
+                      <Line
+                        type="linear"
+                        dataKey={isBuy ? "cryptoBuy" : "cryptoSell"}
+                        name={isBuy ? "Cripto compra" : "Cripto venta"}
+                        stroke="#facc15"
+                        strokeWidth={2}
+                        dot={false}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                    ) : null}
+                    {showMep ? (
+                      <Line
+                        type="linear"
+                        dataKey={isBuy ? "mepBuy" : "mepSell"}
+                        name={isBuy ? "MEP compra" : "MEP venta"}
+                        stroke="#c084fc"
+                        strokeWidth={2}
+                        dot={false}
+                        connectNulls
+                        isAnimationActive={false}
+                      />
+                    ) : null}
                   </>
                 )}
               </LineChart>
@@ -549,7 +745,7 @@ export default function Graph({
               alignItems: "center",
               justifyContent: "center",
               backgroundColor:
-                data.length > 0 ? "rgba(24, 25, 28, 0.72)" : "transparent",
+                chartData.length > 0 ? "rgba(24, 25, 28, 0.72)" : "transparent",
             }}
           >
             <Typography variant="body1">Cargando gráfico…</Typography>

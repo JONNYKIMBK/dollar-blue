@@ -39,6 +39,14 @@ test.describe("Dólar Blue dashboard", () => {
     await expect(quotesRegion).toContainText("1.280,00");
     await expect(quotesRegion).toContainText("1.365,00");
 
+    await expect(page.locator("header")).toContainText("Oficial/Blue (hábil): 06/03 18:00");
+    await expect(page.locator("header")).toContainText("Cripto (24/7): 08/03 17:00");
+    await expect(page.locator("header")).toContainText("MEP/CCL: 06/03 17:30");
+
+    const cryptoCard = quotesRegion.locator('article[aria-label="Dólar Cripto"]');
+    await expect(cryptoCard).toContainText("24/7");
+    await expect(cryptoCard).toContainText("08/03 17:00");
+
     const comparatorTable = page.getByRole("table", {
       name: "Comparador de exchanges cripto USDT a ARS",
     });
@@ -65,6 +73,7 @@ test.describe("Dólar Blue dashboard", () => {
 
     await expect(page).toHaveURL(/[?&]exchange=lemoncash/);
     await expect(quotesRegion).toContainText("1.235,00");
+    await expect(cryptoCard).toContainText("08/03 17:05");
 
     const beloRow = comparatorTable.locator("tbody tr", { hasText: "Belo" });
     await beloRow.locator("td").last().click();
@@ -159,6 +168,12 @@ test.describe("Dólar Blue dashboard", () => {
     await page.getByRole("button", { name: "Brecha %", exact: true }).click();
     await expect(page).toHaveURL(/[?&]series=brecha(?:&|$)/);
     await expect(
+      page.getByRole("group", { name: "Cotizaciones visibles en el gráfico" })
+    ).toHaveCount(0);
+    await expect(
+      page.getByText("Brecha porcentual: Blue vs. Oficial")
+    ).toBeVisible();
+    await expect(
       page.getByRole("img", {
         name: "Gráfico histórico de brecha porcentual entre dólar blue y oficial",
       })
@@ -166,6 +181,32 @@ test.describe("Dólar Blue dashboard", () => {
 
     await page.getByRole("button", { name: "Venta", exact: true }).click();
     await expect(page).not.toHaveURL(/[?&]series=/);
+    await expect(
+      page.getByRole("group", { name: "Cotizaciones visibles en el gráfico" })
+    ).toBeVisible();
+
+    await page.getByRole("button", { name: "Cripto", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]quotes=oficial(?:%2C|,)blue(?:%2C|,)crypto(?:&|$)/);
+    await expect(
+      page.getByRole("img", {
+        name: "Gráfico histórico de cotización de venta del dólar oficial, blue y cripto",
+      })
+    ).toBeVisible();
+    await expect(
+      page.locator(".recharts-legend-wrapper")
+    ).toContainText("Cripto venta");
+
+    await page.getByRole("button", { name: "MEP", exact: true }).click();
+    await expect(page).toHaveURL(
+      /[?&]quotes=oficial(?:%2C|,)blue(?:%2C|,)crypto(?:%2C|,)mep(?:&|$)/
+    );
+    await expect(
+      page.locator(".recharts-legend-wrapper")
+    ).toContainText("MEP venta");
+
+    await page.getByRole("button", { name: "Cripto", exact: true }).click();
+    await page.getByRole("button", { name: "MEP", exact: true }).click();
+    await expect(page).not.toHaveURL(/[?&]quotes=/);
   });
 
   test("preserves compact mobile layout without horizontal overflow and passes axe audit", async ({
@@ -179,6 +220,7 @@ test.describe("Dólar Blue dashboard", () => {
     });
     await expect(mobileTable).toBeVisible();
     await expect(mobileTable).toContainText("1.220,00");
+    await expect(mobileTable).toContainText("24/7 · 08/03 17:00");
 
     const hasHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth

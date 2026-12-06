@@ -4,13 +4,18 @@ import {
   CACHE_TAGS,
   HISTORICAL_CACHE_LIFE,
   QUOTES_CACHE_LIFE,
+  buildArgentinaDatosIndex,
   buildHistoricalIndex,
+  buildHistoricalPoints,
+  getArgentinaDatosCriptoHistory,
+  getArgentinaDatosMepHistory,
   getBluelyticsLatest,
   getCriptoYaAllQuotes,
   getCriptoYaQuote,
   getDolarApiDolares,
   getHistoricalIndex,
   getHistoricalRates,
+  getHistoricalSeries,
   getInitialDashboardData,
   getTodayRates,
   normalizeCriptoYaAllQuotes,
@@ -28,19 +33,58 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 const SAMPLE_CRIPTOYA_ALL = {
-  binance: { ask: 1769, bid: 1768.3 },
-  belo: { ask: 1780, bid: 1760 },
-  bitsoalpha: { ask: 1768.19, bid: 1760.74 },
-  fiwind: { ask: 1775, bid: 1750 },
-  lemoncash: { ask: 1788.96, bid: 1714.01 },
+  binance: { ask: 1769, bid: 1768.3, time: 1773072000 },
+  belo: { ask: 1780, bid: 1760, time: 1773072060 },
+  bitsoalpha: { ask: 1768.19, bid: 1760.74, time: 1773072120 },
+  fiwind: { ask: 1775, bid: 1750, time: 1773072180 },
+  lemoncash: { ask: 1788.96, bid: 1714.01, time: 1773072240 },
 };
 
 const SAMPLE_DOLARAPI = [
-  { casa: "oficial", compra: 1010, venta: 1050 },
-  { casa: "blue", compra: 1200, venta: 1220 },
-  { casa: "bolsa", compra: 1240, venta: 1255 },
-  { casa: "contadoconliqui", compra: 1265, venta: 1280 },
-  { casa: "tarjeta", compra: 0, venta: 1365 },
+  {
+    casa: "oficial",
+    compra: 1010,
+    venta: 1050,
+    fechaActualizacion: "2026-03-09T18:00:00.000Z",
+  },
+  {
+    casa: "blue",
+    compra: 1200,
+    venta: 1220,
+    fechaActualizacion: "2026-03-09T18:00:00.000Z",
+  },
+  {
+    casa: "bolsa",
+    compra: 1240,
+    venta: 1255,
+    fechaActualizacion: "2026-03-09T21:00:00.000Z",
+  },
+  {
+    casa: "contadoconliqui",
+    compra: 1265,
+    venta: 1280,
+    fechaActualizacion: "2026-03-09T21:00:00.000Z",
+  },
+  {
+    casa: "tarjeta",
+    compra: 0,
+    venta: 1365,
+    fechaActualizacion: "2026-03-09T18:00:00.000Z",
+  },
+];
+
+const SAMPLE_ARGENTINADATOS_CRIPTO = [
+  { casa: "cripto", compra: 1200, venta: 1215, fecha: "2026-03-06" },
+  { casa: "cripto", compra: 1210, venta: 1225, fecha: "2026-03-07" },
+  { casa: "cripto", compra: 1212, venta: 1228, fecha: "2026-03-08" },
+  { casa: "cripto", compra: 1220, venta: 1235, fecha: "2026-03-09" },
+];
+
+const SAMPLE_ARGENTINADATOS_BOLSA = [
+  { casa: "bolsa", compra: 1230, venta: 1245, fecha: "2026-03-06" },
+  { casa: "bolsa", compra: 1230, venta: 1245, fecha: "2026-03-07" },
+  { casa: "bolsa", compra: 1230, venta: 1245, fecha: "2026-03-08" },
+  { casa: "bolsa", compra: 1240, venta: 1255, fecha: "2026-03-09" },
 ];
 
 describe("quotes data layer", () => {
@@ -96,11 +140,23 @@ describe("quotes data layer", () => {
       ).toBeNull();
     });
 
-    it("normalizes DolarApi MEP, CCL, and Tarjeta quotes and treats zero buy as null", () => {
+    it("normalizes DolarApi MEP, CCL, and Tarjeta quotes with timestamps and treats zero buy as null", () => {
       expect(normalizeDolarApiDolares(SAMPLE_DOLARAPI)).toEqual({
-        mep: { value_sell: 1255, value_buy: 1240 },
-        ccl: { value_sell: 1280, value_buy: 1265 },
-        tarjeta: { value_sell: 1365, value_buy: null },
+        mep: {
+          value_sell: 1255,
+          value_buy: 1240,
+          updatedAt: "2026-03-09T21:00:00.000Z",
+        },
+        ccl: {
+          value_sell: 1280,
+          value_buy: 1265,
+          updatedAt: "2026-03-09T21:00:00.000Z",
+        },
+        tarjeta: {
+          value_sell: 1365,
+          value_buy: null,
+          updatedAt: "2026-03-09T18:00:00.000Z",
+        },
       });
 
       expect(
@@ -116,11 +172,11 @@ describe("quotes data layer", () => {
       });
     });
 
-    it("normalizes all 5 allowed CriptoYa exchanges and marks missing entries unavailable", () => {
+    it("normalizes all 5 allowed CriptoYa exchanges with epoch timestamps and marks missing entries unavailable", () => {
       const result = normalizeCriptoYaAllQuotes({
-        binance: { ask: 1769, bid: 1768.3 },
-        belo: { ask: 1780, bid: 1760 },
-        fiwind: { ask: 0, bid: 1750 },
+        binance: { ask: 1769, bid: 1768.3, time: 1773072000 },
+        belo: { ask: 1780, bid: 1760, time: 1773072060 },
+        fiwind: { ask: 0, bid: 1750, time: 1773072180 },
       });
 
       expect(result).toEqual([
@@ -130,6 +186,7 @@ describe("quotes data layer", () => {
           value_sell: 1769,
           value_buy: 1768.3,
           available: true,
+          updatedAt: "2026-03-09T16:00:00.000Z",
         },
         {
           exchange: "belo",
@@ -137,6 +194,7 @@ describe("quotes data layer", () => {
           value_sell: 1780,
           value_buy: 1760,
           available: true,
+          updatedAt: "2026-03-09T16:01:00.000Z",
         },
         {
           exchange: "bitsoalpha",
@@ -144,6 +202,7 @@ describe("quotes data layer", () => {
           value_sell: 0,
           value_buy: 0,
           available: false,
+          updatedAt: null,
         },
         {
           exchange: "fiwind",
@@ -151,6 +210,7 @@ describe("quotes data layer", () => {
           value_sell: 0,
           value_buy: 0,
           available: false,
+          updatedAt: null,
         },
         {
           exchange: "lemoncash",
@@ -158,6 +218,7 @@ describe("quotes data layer", () => {
           value_sell: 0,
           value_buy: 0,
           available: false,
+          updatedAt: null,
         },
       ]);
     });
@@ -181,6 +242,160 @@ describe("quotes data layer", () => {
       });
     });
 
+    it("keeps weekend dates for ArgentinaDatos cripto and filters weekends for MEP bolsa", () => {
+      const cryptoIndex = buildArgentinaDatosIndex(
+        [
+          ...SAMPLE_ARGENTINADATOS_CRIPTO,
+          { casa: "cripto", compra: 1200, venta: 0, fecha: "2026-03-10" },
+          { casa: "cripto", compra: 1200, venta: 1250, fecha: "2026-02-30" },
+        ],
+        { weekdaysOnly: false }
+      );
+      const mepIndex = buildArgentinaDatosIndex(SAMPLE_ARGENTINADATOS_BOLSA, {
+        weekdaysOnly: true,
+      });
+
+      expect(Object.keys(cryptoIndex)).toEqual([
+        "2026-03-06",
+        "2026-03-07",
+        "2026-03-08",
+        "2026-03-09",
+      ]);
+      expect(Object.keys(mepIndex)).toEqual(["2026-03-06", "2026-03-09"]);
+    });
+
+    it("merges Bluelytics, Cripto, and MEP series with null on non-trading weekend days", () => {
+      const points = buildHistoricalPoints({
+        index: {
+          "2026-03-06": {
+            oficial: { value_sell: 1040, value_buy: 1000 },
+            blue: { value_sell: 1210, value_buy: 1190 },
+          },
+        },
+        cryptoIndex: buildArgentinaDatosIndex(SAMPLE_ARGENTINADATOS_CRIPTO, {
+          weekdaysOnly: false,
+        }),
+        mepIndex: buildArgentinaDatosIndex(SAMPLE_ARGENTINADATOS_BOLSA, {
+          weekdaysOnly: true,
+        }),
+        startDate: "2026-03-06",
+        endDate: "2026-03-08",
+        todayArt: "2026-03-08",
+        todayLatest: {
+          oficial: { value_sell: 1040, value_buy: 1000 },
+          blue: { value_sell: 1210, value_buy: 1190 },
+          lastUpdate: "2026-03-06T18:00:00-03:00",
+        },
+        todayCrypto: { value_sell: 1232, value_buy: 1218 },
+        todayMep: { value_sell: 1245, value_buy: 1230 },
+      });
+
+      expect(points).toEqual([
+        {
+          date: "2026-03-06",
+          oficialSell: 1040,
+          oficialBuy: 1000,
+          blueSell: 1210,
+          blueBuy: 1190,
+          cryptoSell: 1215,
+          cryptoBuy: 1200,
+          mepSell: 1245,
+          mepBuy: 1230,
+          brechaSell: ((1210 - 1040) / 1040) * 100,
+        },
+        {
+          date: "2026-03-07",
+          oficialSell: null,
+          oficialBuy: null,
+          blueSell: null,
+          blueBuy: null,
+          cryptoSell: 1225,
+          cryptoBuy: 1210,
+          mepSell: null,
+          mepBuy: null,
+          brechaSell: null,
+        },
+        {
+          date: "2026-03-08",
+          oficialSell: null,
+          oficialBuy: null,
+          blueSell: null,
+          blueBuy: null,
+          cryptoSell: 1228,
+          cryptoBuy: 1212,
+          mepSell: null,
+          mepBuy: null,
+          brechaSell: null,
+        },
+      ]);
+    });
+
+    it("handles default 30-weekday window on a weekend todayArt and uses todayMep fallback on weekdays", () => {
+      const weekendDefaultPoints = buildHistoricalPoints({
+        index: {
+          "2026-03-06": {
+            oficial: { value_sell: 1040, value_buy: 1000 },
+            blue: { value_sell: 1210, value_buy: 1190 },
+          },
+        },
+        cryptoIndex: {
+          "2026-03-07": { value_sell: 1225, value_buy: 1210 },
+        },
+        endDate: "2026-03-08",
+        todayArt: "2026-03-08",
+        todayLatest: null,
+        todayCrypto: { value_sell: 1232, value_buy: 1218 },
+      });
+
+      expect(weekendDefaultPoints.map((p) => p.date)).toEqual([
+        "2026-03-06",
+        "2026-03-07",
+        "2026-03-08",
+      ]);
+      expect(weekendDefaultPoints[2]).toEqual({
+        date: "2026-03-08",
+        oficialSell: null,
+        oficialBuy: null,
+        blueSell: null,
+        blueBuy: null,
+        cryptoSell: 1232,
+        cryptoBuy: 1218,
+        mepSell: null,
+        mepBuy: null,
+        brechaSell: null,
+      });
+
+      const weekdayMepFallback = buildHistoricalPoints({
+        index: {},
+        mepIndex: {},
+        startDate: "2026-03-09",
+        endDate: "2026-03-09",
+        todayArt: "2026-03-09",
+        todayLatest: {
+          oficial: { value_sell: 1050, value_buy: 1010 },
+          blue: { value_sell: 1220, value_buy: 1200 },
+          lastUpdate: "2026-03-09T15:00:00-03:00",
+        },
+        todayCrypto: null,
+        todayMep: { value_sell: 1255, value_buy: 1240 },
+      });
+
+      expect(weekdayMepFallback).toEqual([
+        {
+          date: "2026-03-09",
+          oficialSell: 1050,
+          oficialBuy: 1010,
+          blueSell: 1220,
+          blueBuy: 1200,
+          cryptoSell: null,
+          cryptoBuy: null,
+          mepSell: 1255,
+          mepBuy: 1240,
+          brechaSell: ((1220 - 1050) / 1050) * 100,
+        },
+      ]);
+    });
+
     it("validates graph date ranges and handles legacy placeholders only when allowed", () => {
       expect(resolveGraphRange("n", "n", "2026-03-10", false)).toEqual({
         ok: false,
@@ -202,7 +417,7 @@ describe("quotes data layer", () => {
   });
 
   describe("cached upstream readers", () => {
-    it("registers cacheLife and cacheTag for Bluelytics, DolarApi, and CriptoYa readers", async () => {
+    it("registers cacheLife and cacheTag for Bluelytics, DolarApi, CriptoYa, and ArgentinaDatos readers", async () => {
       const fetchMock = vi.fn((input: string | URL | Request) => {
         const url = String(input);
         if (url.includes("latest")) {
@@ -220,6 +435,12 @@ describe("quotes data layer", () => {
         if (url.includes("criptoya.com/api/usdt/ars")) {
           return Promise.resolve(jsonResponse(SAMPLE_CRIPTOYA_ALL));
         }
+        if (url.includes("argentinadatos.com/v1/cotizaciones/dolares/cripto")) {
+          return Promise.resolve(jsonResponse(SAMPLE_ARGENTINADATOS_CRIPTO));
+        }
+        if (url.includes("argentinadatos.com/v1/cotizaciones/dolares/bolsa")) {
+          return Promise.resolve(jsonResponse(SAMPLE_ARGENTINADATOS_BOLSA));
+        }
         return Promise.resolve(
           jsonResponse([
             { date: "2026-03-09", source: "Oficial", value_sell: 1050, value_buy: 1010 },
@@ -233,11 +454,16 @@ describe("quotes data layer", () => {
       const index = await getHistoricalIndex();
       const dolarApi = await getDolarApiDolares();
       const allCrypto = await getCriptoYaAllQuotes();
+      const cryptoHistory = await getArgentinaDatosCriptoHistory();
+      const mepHistory = await getArgentinaDatosMepHistory();
 
       expect(latest.blue.value_sell).toBe(1220);
       expect(index["2026-03-09"]?.oficial.value_sell).toBe(1050);
       expect(dolarApi.mep?.value_sell).toBe(1255);
       expect(allCrypto).toHaveLength(5);
+      expect(cryptoHistory["2026-03-07"]?.value_sell).toBe(1225);
+      expect(mepHistory["2026-03-07"]).toBeUndefined();
+      expect(mepHistory["2026-03-09"]?.value_sell).toBe(1255);
       expect(cacheLife).toHaveBeenCalledWith(QUOTES_CACHE_LIFE);
       expect(cacheTag).toHaveBeenCalledWith(CACHE_TAGS.bluelyticsLatest);
       expect(cacheTag).toHaveBeenCalledWith(CACHE_TAGS.dolarApi);
@@ -247,6 +473,8 @@ describe("quotes data layer", () => {
       );
       expect(cacheLife).toHaveBeenCalledWith(HISTORICAL_CACHE_LIFE);
       expect(cacheTag).toHaveBeenCalledWith(CACHE_TAGS.bluelyticsEvolution);
+      expect(cacheTag).toHaveBeenCalledWith(CACHE_TAGS.argentinaDatosCripto);
+      expect(cacheTag).toHaveBeenCalledWith(CACHE_TAGS.argentinaDatosBolsa);
     });
 
     it("registers cacheLife and cacheTag for CriptoYa and rejects unsupported exchanges or non-OK responses", async () => {
@@ -288,11 +516,13 @@ describe("quotes data layer", () => {
       await expect(getHistoricalIndex()).rejects.toThrow("HTTP 503");
       await expect(getDolarApiDolares()).rejects.toThrow("HTTP 503");
       await expect(getCriptoYaAllQuotes()).rejects.toThrow("HTTP 503");
+      await expect(getArgentinaDatosCriptoHistory()).rejects.toThrow("HTTP 503");
+      await expect(getArgentinaDatosMepHistory()).rejects.toThrow("HTTP 503");
     });
   });
 
   describe("shared orchestrators", () => {
-    it("loads initial dashboard data in parallel with MEP/CCL/Tarjeta and 5 crypto exchanges", async () => {
+    it("loads initial dashboard data in parallel with MEP/CCL/Tarjeta, source timestamps, and crypto/MEP history", async () => {
       const fetchMock = vi.fn((input: string | URL | Request) => {
         const url = String(input);
         if (url.includes("latest")) {
@@ -315,6 +545,12 @@ describe("quotes data layer", () => {
         if (url.includes("dolarapi")) {
           return Promise.resolve(jsonResponse(SAMPLE_DOLARAPI));
         }
+        if (url.includes("argentinadatos.com/v1/cotizaciones/dolares/cripto")) {
+          return Promise.resolve(jsonResponse(SAMPLE_ARGENTINADATOS_CRIPTO));
+        }
+        if (url.includes("argentinadatos.com/v1/cotizaciones/dolares/bolsa")) {
+          return Promise.resolve(jsonResponse(SAMPLE_ARGENTINADATOS_BOLSA));
+        }
         return Promise.resolve(jsonResponse(SAMPLE_CRIPTOYA_ALL));
       });
       vi.stubGlobal("fetch", fetchMock);
@@ -328,13 +564,30 @@ describe("quotes data layer", () => {
         oficial: { value_sell: 1000, value_buy: 960 },
         blue: { value_sell: 1250, value_buy: 1220 },
         crypto: { value_sell: 1780, value_buy: 1760 },
-        mep: { value_sell: 1255, value_buy: 1240 },
-        ccl: { value_sell: 1280, value_buy: 1265 },
-        tarjeta: { value_sell: 1365, value_buy: null },
+        mep: {
+          value_sell: 1255,
+          value_buy: 1240,
+          updatedAt: "2026-03-09T21:00:00.000Z",
+        },
+        ccl: {
+          value_sell: 1280,
+          value_buy: 1265,
+          updatedAt: "2026-03-09T21:00:00.000Z",
+        },
+        tarjeta: {
+          value_sell: 1365,
+          value_buy: null,
+          updatedAt: "2026-03-09T18:00:00.000Z",
+        },
         cryptoExchanges: normalizeCriptoYaAllQuotes(SAMPLE_CRIPTOYA_ALL),
         exchange: "belo",
         cryptoAvailable: true,
         lastUpdate: "2026-03-09T15:00:00-03:00",
+        sourceTimestamps: {
+          bluelytics: "2026-03-09T15:00:00-03:00",
+          criptoya: "2026-03-09T16:01:00.000Z",
+          dolarApi: "2026-03-09T21:00:00.000Z",
+        },
       });
       expect(initial.graphPoints).toEqual([
         {
@@ -343,7 +596,35 @@ describe("quotes data layer", () => {
           oficialBuy: 950,
           blueSell: 1200,
           blueBuy: 1180,
+          cryptoSell: 1215,
+          cryptoBuy: 1200,
+          mepSell: 1245,
+          mepBuy: 1230,
           brechaSell: 20,
+        },
+        {
+          date: "2026-03-07",
+          oficialSell: null,
+          oficialBuy: null,
+          blueSell: null,
+          blueBuy: null,
+          cryptoSell: 1225,
+          cryptoBuy: 1210,
+          mepSell: null,
+          mepBuy: null,
+          brechaSell: null,
+        },
+        {
+          date: "2026-03-08",
+          oficialSell: null,
+          oficialBuy: null,
+          blueSell: null,
+          blueBuy: null,
+          cryptoSell: 1228,
+          cryptoBuy: 1212,
+          mepSell: null,
+          mepBuy: null,
+          brechaSell: null,
         },
         {
           date: "2026-03-09",
@@ -351,6 +632,10 @@ describe("quotes data layer", () => {
           oficialBuy: 960,
           blueSell: 1250,
           blueBuy: 1220,
+          cryptoSell: 1235,
+          cryptoBuy: 1220,
+          mepSell: 1255,
+          mepBuy: 1240,
           brechaSell: 25,
         },
       ]);
@@ -359,6 +644,47 @@ describe("quotes data layer", () => {
         String(call[0]).includes("bluelytics.com.ar/v2/latest")
       );
       expect(latestCalls).toHaveLength(1);
+    });
+
+    it("degrades gracefully in getHistoricalSeries when ArgentinaDatos fails", async () => {
+      const fetchMock = vi.fn((input: string | URL | Request) => {
+        const url = String(input);
+        if (url.includes("evolution.json")) {
+          return Promise.resolve(
+            jsonResponse([
+              { date: "2026-03-06", source: "Oficial", value_sell: 1040, value_buy: 1000 },
+              { date: "2026-03-06", source: "Blue", value_sell: 1210, value_buy: 1190 },
+            ])
+          );
+        }
+        return Promise.reject(new DOMException("Timed out", "TimeoutError"));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const result = await getHistoricalSeries({
+        startDate: "2026-03-06",
+        endDate: "2026-03-06",
+        todayArt: "2026-03-09",
+      });
+
+      expect(result.ok).toBe(true);
+      if (result.ok) {
+        expect(result.data.points).toEqual([
+          {
+            date: "2026-03-06",
+            oficialSell: 1040,
+            oficialBuy: 1000,
+            blueSell: 1210,
+            blueBuy: 1190,
+            cryptoSell: null,
+            cryptoBuy: null,
+            mepSell: null,
+            mepBuy: null,
+            brechaSell: ((1210 - 1040) / 1040) * 100,
+          },
+        ]);
+      }
+      expect(console.error).toHaveBeenCalled();
     });
 
     it("degrades gracefully in initial dashboard data when upstreams fail", async () => {
