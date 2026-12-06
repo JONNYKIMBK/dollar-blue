@@ -3,9 +3,9 @@ import Today from "./components/today/today";
 
 export default function Home() {
   return (
-    <div>
+    <main>
       <Today />
       <Graph />
-    </div>
+    </main>
   );
 }

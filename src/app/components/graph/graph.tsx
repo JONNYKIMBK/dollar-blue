@@ -1,126 +1,207 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Chart } from "react-google-charts";
 import { Box, Button, TextField, Typography } from "@mui/material";
 
+type ApiDataRow = [string, number, number, number, number, number?, number?];
+
+interface DataRow {
+  date: string;
+  value1: number;
+  value2: number;
+}
+
+function getLocalTodayIso(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function parseLocalMidday(dateStr: string): Date {
+  return new Date(`${dateStr}T12:00:00`);
+}
+
+function generateTicks(rows: DataRow[], maxTicks: number): Date[] {
+  if (rows.length === 0) {
+    return [];
+  }
+  const timestamps = rows.map((row) => parseLocalMidday(row.date).getTime());
+  const minTs = Math.min(...timestamps);
+  const maxTs = Math.max(...timestamps);
+
+  if (rows.length === 1 || minTs === maxTs) {
+    return [new Date(minTs)];
+  }
+
+  const tickCount = Math.min(maxTicks, rows.length);
+  const interval = (maxTs - minTs) / (tickCount - 1);
+  const ticks: Date[] = [];
+
+  for (let i = 0; i < tickCount; i++) {
+    ticks.push(new Date(minTs + interval * i));
+  }
+
+  return ticks;
+}
+
+const subscribeNoop = () => () => {};
+const getEmptySnapshot = () => "";
+
 export default function Graph() {
   const [data, setData] = useState<DataRow[]>([]);
-  const [format, setFormat] = useState("dd/MM/yyyy");
+  const [startDate, setStartDate] = useState("");
+  const [endDate, setEndDate] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [validationError, setValidationError] = useState("");
+  const [fetchError, setFetchError] = useState("");
 
-  const [startDate, setStartDate] = useState("n");
-  const [endDate, setEndDate] = useState("n");
-
-  const [errorMessage, setErrorMessage] = useState("");
-
-  type ApiDataRow = [string, number, number, number, number];
-
-  interface DataRow {
-    date: string;
-    value1: number;
-    value2: number;
-  }
+  const maxDate = useSyncExternalStore(
+    subscribeNoop,
+    getLocalTodayIso,
+    getEmptySnapshot
+  );
 
   const handleStartDateChange = (
     event: React.ChangeEvent<HTMLInputElement>
   ) => {
     const newStartDate = event.target.value;
-    if (
-      new Date(newStartDate) < new Date() &&
-      (endDate === "n" ||
-        !endDate ||
-        new Date(newStartDate) < new Date(endDate))
-    ) {
+    if (!newStartDate) {
+      setStartDate("");
+      setValidationError("");
+      return;
+    }
+
+    const todayIso = getLocalTodayIso();
+    if (newStartDate <= todayIso && (!endDate || newStartDate <= endDate)) {
       setStartDate(newStartDate);
-      setErrorMessage("");
+      setValidationError("");
     } else {
-      setStartDate("n");
-      setErrorMessage(
-        "Start date must be before the current date and the end date."
+      setStartDate("");
+      setValidationError(
+        "La fecha inicial debe ser igual o anterior a hoy y a la fecha final."
       );
     }
   };
 
   const handleEndDateChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     const newEndDate = event.target.value;
-    if (
-      new Date(newEndDate) < new Date() &&
-      (startDate === "n" ||
-        !startDate ||
-        new Date(newEndDate) > new Date(startDate))
-    ) {
+    if (!newEndDate) {
+      setEndDate("");
+      setValidationError("");
+      return;
+    }
+
+    const todayIso = getLocalTodayIso();
+    if (newEndDate <= todayIso && (!startDate || newEndDate >= startDate)) {
       setEndDate(newEndDate);
-      setErrorMessage("");
+      setValidationError("");
     } else {
-      setEndDate("n");
-      setErrorMessage(
-        "End date must be before the current date and after the start date."
+      setEndDate("");
+      setValidationError(
+        "La fecha final debe ser igual o anterior a hoy y posterior a la fecha inicial."
       );
     }
   };
 
   const handleReset = () => {
-    setStartDate("n");
-    setEndDate("n");
-    setErrorMessage("");
-    setFormat("dd/MM/yyyy");
+    setStartDate("");
+    setEndDate("");
+    setValidationError("");
+    setFetchError("");
   };
 
-  function generateTicks(data: DataRow[], numTicks: number): Date[] {
-    const dates = data.map((row) => new Date(row.date));
-    const minDate = new Date(Math.min(...dates.map((date) => date.getTime())));
-    const maxDate = new Date(Math.max(...dates.map((date) => date.getTime())));
-    const interval = (maxDate.getTime() - minDate.getTime()) / (numTicks - 1);
-    const ticks = [];
-    for (let i = 0; i < numTicks; i++) {
-      ticks.push(new Date(minDate.getTime() + interval * i));
-    }
-    return ticks;
-  }
-
   useEffect(() => {
-    const getGraph = async (startDate?: string, endDate?: string) => {
-      let response = await fetch(`/api/graph/${startDate}/${endDate}`);
-      let todayGraph = await response.json();
+    const controller = new AbortController();
 
-      if (todayGraph.data.length === 1) {
-        response = await fetch(`/api/graph/n/n`);
-        todayGraph = await response.json();
+    const getGraph = async () => {
+      setLoading(true);
+      setFetchError("");
+
+      try {
+        const startParam = startDate || "n";
+        const endParam = endDate || "n";
+        let response = await fetch(`/api/graph/${startParam}/${endParam}`, {
+          signal: controller.signal,
+        });
+
+        if (!response.ok) {
+          throw new Error("Error al consultar el gráfico.");
+        }
+
+        let todayGraph = (await response.json()) as { data: ApiDataRow[] };
+
+        if (todayGraph.data.length <= 1 && (startDate || endDate)) {
+          response = await fetch("/api/graph/n/n", {
+            signal: controller.signal,
+          });
+          if (!response.ok) {
+            throw new Error("Error al consultar el gráfico.");
+          }
+          todayGraph = (await response.json()) as { data: ApiDataRow[] };
+        }
+
+        const mappedData: DataRow[] = todayGraph.data
+          .slice(1)
+          .map((row) => ({
+            date: row[0],
+            value1: row[1],
+            value2: row[3],
+          }));
+
+        setData(mappedData);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        setFetchError("No se pudo cargar el gráfico histórico.");
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       }
-
-      const mappedData = todayGraph.data.slice(1).map((row: ApiDataRow) => ({
-        date: row[0],
-        value1: row[1],
-        value2: row[3],
-      }));
-
-      setData(mappedData);
     };
-    getGraph(startDate, endDate);
 
-    if (data.length > 30) {
-      setFormat("MM/yyyy");
-    } else if (data.length > 365) {
-      setFormat("yyyy");
-    }
+    getGraph();
+
+    return () => controller.abort();
   }, [startDate, endDate]);
 
-  if (data.length) {
-    const ticks = generateTicks(data, 7);
+  const format = useMemo(() => {
+    if (data.length > 365) {
+      return "yyyy";
+    }
+    if (data.length > 30) {
+      return "MM/yyyy";
+    }
+    return "dd/MM/yyyy";
+  }, [data.length]);
 
-    const chartData = [
+  const ticks = useMemo(() => generateTicks(data, 7), [data]);
+
+  const chartData = useMemo(
+    () => [
       ["Date", "Official Value", "Blue Value"],
-      ...data.map((row) => [new Date(row.date), row.value1, row.value2]),
-    ];
+      ...data.map((row) => [
+        parseLocalMidday(row.date),
+        row.value1,
+        row.value2,
+      ]),
+    ],
+    [data]
+  );
 
-    const options = {
+  const options = useMemo(
+    () => ({
       title: "Dollar",
       titleTextStyle: {
         color: "white",
       },
       hAxis: {
-        ticks: ticks,
-        format: format,
+        ticks,
+        format,
         textStyle: {
           color: "white",
         },
@@ -144,76 +225,111 @@ export default function Graph() {
       },
       colors: ["#00ff00", "#4169e1"],
       backgroundColor: "#212121",
-    };
+    }),
+    [ticks, format]
+  );
 
-    return (
-      <Box sx={{ backgroundColor: "#212121" }}>
-        <Typography variant="h5" style={{ color: "white", marginLeft: 5 }}>
-          Graph:
-        </Typography>
-        <Box
-          sx={{
-            marginTop: 2,
-            display: "flex",
-            flexDirection: { xs: "column", sm: "row" },
-            justifyContent: "space-evenly",
+  const displayError = validationError || fetchError;
+
+  return (
+    <Box sx={{ backgroundColor: "#212121" }}>
+      <Typography variant="h5" sx={{ color: "white", marginLeft: 1 }}>
+        Graph:
+      </Typography>
+      <Box
+        sx={{
+          marginTop: 2,
+          display: "flex",
+          flexDirection: { xs: "column", sm: "row" },
+          justifyContent: "space-evenly",
+          alignItems: { sm: "center" },
+        }}
+      >
+        <TextField
+          id="start-date"
+          name="startDate"
+          label="Start Date"
+          type="date"
+          value={startDate}
+          onChange={handleStartDateChange}
+          inputProps={{ max: maxDate || undefined }}
+          InputLabelProps={{
+            shrink: true,
+            style: { color: "white" },
           }}
-        >
-          <TextField
-            label="Start Date"
-            type="date"
-            value={startDate}
-            onChange={handleStartDateChange}
-            InputLabelProps={{
-              shrink: true,
-              style: { color: "white" },
-            }}
-            InputProps={{
-              style: { color: "white" },
-            }}
-            sx={{ "& fieldset": { borderColor: "white" }, marginBottom: 2 }}
-          />
-          <TextField
-            label="End Date"
-            type="date"
-            value={endDate}
-            onChange={handleEndDateChange}
-            InputLabelProps={{
-              shrink: true,
-              style: { color: "white" },
-            }}
-            InputProps={{
-              style: { color: "white" },
-            }}
-            sx={{ "& fieldset": { borderColor: "white" }, marginBottom: 2 }}
-          />
-
-          <Button onClick={handleReset} variant="contained">
-            Reset
-          </Button>
-        </Box>
-        <Box sx={{ display: "flex", justifyContent: "center", marginTop: 1 }}>
-          {errorMessage && (
-            <Typography variant="body1" style={{ color: "red" }}>
-              {errorMessage}
-            </Typography>
-          )}
-        </Box>
-        <Chart
-          chartType="LineChart"
-          loader={<div>Loading Chart</div>}
-          data={chartData}
-          options={options}
-          width={"100%"}
-          height={"400px"}
+          InputProps={{
+            style: { color: "white" },
+          }}
+          sx={{ "& fieldset": { borderColor: "white" }, marginBottom: 2 }}
+        />
+        <TextField
+          id="end-date"
+          name="endDate"
+          label="End Date"
+          type="date"
+          value={endDate}
+          onChange={handleEndDateChange}
+          inputProps={{
+            min: startDate || undefined,
+            max: maxDate || undefined,
+          }}
+          InputLabelProps={{
+            shrink: true,
+            style: { color: "white" },
+          }}
+          InputProps={{
+            style: { color: "white" },
+          }}
+          sx={{ "& fieldset": { borderColor: "white" }, marginBottom: 2 }}
         />
 
-        {/* <Box sx={{ fontSize: 15, display: "flex", justifyContent: "center" }}>
-          This page uses the average value between the buying and selling value
-          of the dollar in Argentina.
-        </Box> */}
+        <Button
+          onClick={handleReset}
+          variant="contained"
+          sx={{ marginBottom: 2 }}
+        >
+          Reset
+        </Button>
       </Box>
-    );
-  }
-  return <div></div>;
+
+      <Box sx={{ display: "flex", justifyContent: "center", marginTop: 1 }}>
+        {displayError ? (
+          <Typography
+            variant="body1"
+            role="status"
+            aria-live="polite"
+            sx={{ color: "#ff6b6b" }}
+          >
+            {displayError}
+          </Typography>
+        ) : null}
+      </Box>
+
+      {loading && data.length === 0 ? (
+        <Typography
+          variant="body1"
+          aria-live="polite"
+          sx={{ color: "white", textAlign: "center", py: 6 }}
+        >
+          Cargando gráfico…
+        </Typography>
+      ) : data.length > 0 ? (
+        <Chart
+          chartType="LineChart"
+          loader={<div>Cargando gráfico…</div>}
+          data={chartData}
+          options={options}
+          width="100%"
+          height="400px"
+        />
+      ) : (
+        <Typography
+          variant="body1"
+          sx={{ color: "white", textAlign: "center", py: 6 }}
+        >
+          No hay datos disponibles para el rango seleccionado.
+        </Typography>
+      )}
+    </Box>
+  );
 }
