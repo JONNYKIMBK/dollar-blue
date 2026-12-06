@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   calculateBrechaPercent,
+  computePresetDateRange,
+  convertAmount,
+  findBestCryptoExchanges,
   formatArtDate,
   formatLastUpdateArt,
   formatUtcDate,
@@ -8,10 +11,15 @@ import {
   isValidUsdAmountInput,
   isWeekdayUtc,
   logApiError,
+  mapGraphTableToPoints,
   parseUsdAmountInput,
   parseUtcDate,
+  resolveConversionDirection,
   resolveExchange,
+  resolveGraphRangePreset,
+  resolveGraphSeries,
   serializeError,
+  sortCryptoExchangesBySpread,
 } from "@/lib/currency";
 
 describe("currency helpers", () => {
@@ -23,11 +31,13 @@ describe("currency helpers", () => {
     it("returns the requested exchange when allowed", () => {
       expect(resolveExchange("lemoncash")).toBe("lemoncash");
       expect(resolveExchange("belo")).toBe("belo");
+      expect(resolveExchange("fiwind")).toBe("fiwind");
     });
 
-    it("falls back to binance when exchange is missing or unsupported", () => {
+    it("falls back to binance when exchange is missing, removed, or unsupported", () => {
       expect(resolveExchange(null)).toBe("binance");
       expect(resolveExchange(undefined)).toBe("binance");
+      expect(resolveExchange("buenbit")).toBe("binance");
       expect(resolveExchange("unknown")).toBe("binance");
     });
   });
@@ -85,7 +95,142 @@ describe("currency helpers", () => {
     });
   });
 
-  describe("calculateBrechaPercent", () => {
+  describe("bidirectional currency conversion", () => {
+    it("converts USD to ARS and ARS to USD accurately", () => {
+      expect(convertAmount(10, 1250, "usd-to-ars")).toBe(12500);
+      expect(convertAmount(2500, 1250, "ars-to-usd")).toBe(2);
+      expect(convertAmount(0, 1250, "usd-to-ars")).toBe(0);
+      expect(convertAmount(0, 1250, "ars-to-usd")).toBe(0);
+    });
+
+    it("returns null for non-positive prices or negative/non-finite amounts", () => {
+      expect(convertAmount(10, 0, "ars-to-usd")).toBeNull();
+      expect(convertAmount(10, -100, "usd-to-ars")).toBeNull();
+      expect(convertAmount(-5, 1200, "usd-to-ars")).toBeNull();
+      expect(convertAmount(Number.NaN, 1200, "ars-to-usd")).toBeNull();
+    });
+  });
+
+  describe("crypto exchange comparator highlights", () => {
+    it("identifies lowest sell and highest buy across available exchanges including ties", () => {
+      const highlights = findBestCryptoExchanges([
+        {
+          exchange: "binance",
+          label: "Binance",
+          value_sell: 1769,
+          value_buy: 1768,
+          available: true,
+        },
+        {
+          exchange: "belo",
+          label: "Belo",
+          value_sell: 1780,
+          value_buy: 1768,
+          available: true,
+        },
+        {
+          exchange: "bitsoalpha",
+          label: "Bitso",
+          value_sell: 1768,
+          value_buy: 1760,
+          available: true,
+        },
+        {
+          exchange: "fiwind",
+          label: "Fiwind",
+          value_sell: 1775,
+          value_buy: 1750,
+          available: false,
+        },
+        {
+          exchange: "lemoncash",
+          label: "Lemon",
+          value_sell: 1768,
+          value_buy: 1714,
+          available: true,
+        },
+      ]);
+
+      expect(highlights).toEqual({
+        bestSell: 1768,
+        bestBuy: 1768,
+        bestSellExchanges: ["bitsoalpha", "lemoncash"],
+        bestBuyExchanges: ["binance", "belo"],
+      });
+    });
+
+    it("returns empty highlights when no exchanges are available", () => {
+      expect(
+        findBestCryptoExchanges([
+          {
+            exchange: "binance",
+            label: "Binance",
+            value_sell: 0,
+            value_buy: 0,
+            available: false,
+          },
+        ])
+      ).toEqual({
+        bestSell: null,
+        bestBuy: null,
+        bestSellExchanges: [],
+        bestBuyExchanges: [],
+      });
+    });
+
+    it("sorts exchanges by smallest sell-buy spread, breaks ties by lower sell, and places unavailable last", () => {
+      const input = [
+        {
+          exchange: "lemoncash" as const,
+          label: "Lemon",
+          value_sell: 1788.96,
+          value_buy: 1714.01,
+          available: true,
+        },
+        {
+          exchange: "fiwind" as const,
+          label: "Fiwind",
+          value_sell: 0,
+          value_buy: 0,
+          available: false,
+        },
+        {
+          exchange: "belo" as const,
+          label: "Belo",
+          value_sell: 1780,
+          value_buy: 1770,
+          available: true,
+        },
+        {
+          exchange: "bitsoalpha" as const,
+          label: "Bitso",
+          value_sell: 1775,
+          value_buy: 1765,
+          available: true,
+        },
+        {
+          exchange: "binance" as const,
+          label: "Binance",
+          value_sell: 1769,
+          value_buy: 1768.3,
+          available: true,
+        },
+      ];
+
+      const sorted = sortCryptoExchangesBySpread(input);
+
+      expect(sorted.map((item) => item.exchange)).toEqual([
+        "binance",
+        "bitsoalpha",
+        "belo",
+        "lemoncash",
+        "fiwind",
+      ]);
+      expect(input[0]?.exchange).toBe("lemoncash");
+    });
+  });
+
+  describe("calculateBrechaPercent and graph point mapping", () => {
     it("computes the percentage spread between blue and oficial sell prices", () => {
       expect(calculateBrechaPercent(1000, 1250)).toBeCloseTo(25);
       expect(calculateBrechaPercent(1000, 1000)).toBe(0);
@@ -95,6 +240,71 @@ describe("currency helpers", () => {
       expect(calculateBrechaPercent(0, 1200)).toBeNull();
       expect(calculateBrechaPercent(-100, 1200)).toBeNull();
       expect(calculateBrechaPercent(Number.NaN, 1200)).toBeNull();
+    });
+
+    it("maps historical table rows into sell, buy, and brecha points", () => {
+      const points = mapGraphTableToPoints([
+        ["Fecha", "Valor oficial", "Valor blue"],
+        ["2026-03-06", 1000, 960, 1250, 1220, 0, 0],
+        ["2026-03-09", 0, 0, 1260, 1230, 0, 0],
+      ]);
+
+      expect(points).toEqual([
+        {
+          date: "2026-03-06",
+          oficialSell: 1000,
+          oficialBuy: 960,
+          blueSell: 1250,
+          blueBuy: 1220,
+          brechaSell: 25,
+        },
+        {
+          date: "2026-03-09",
+          oficialSell: 0,
+          oficialBuy: 0,
+          blueSell: 1260,
+          blueBuy: 1230,
+          brechaSell: null,
+        },
+      ]);
+    });
+  });
+
+  describe("URL state resolvers and range presets", () => {
+    it("resolves conversion direction, graph series, and range presets safely", () => {
+      expect(resolveConversionDirection("ars-to-usd")).toBe("ars-to-usd");
+      expect(resolveConversionDirection("invalid")).toBe("usd-to-ars");
+
+      expect(resolveGraphSeries("buy")).toBe("buy");
+      expect(resolveGraphSeries("brecha")).toBe("brecha");
+      expect(resolveGraphSeries("other")).toBe("sell");
+
+      expect(resolveGraphRangePreset("7d")).toBe("7d");
+      expect(resolveGraphRangePreset("all")).toBe("all");
+      expect(resolveGraphRangePreset("5y")).toBeNull();
+    });
+
+    it("computes ISO date ranges for quick presets", () => {
+      expect(computePresetDateRange("7d", "2026-03-10")).toEqual({
+        startDate: "2026-03-03",
+        endDate: "2026-03-10",
+      });
+      expect(computePresetDateRange("30d", "2026-03-10")).toEqual({
+        startDate: "2026-02-08",
+        endDate: "2026-03-10",
+      });
+      expect(computePresetDateRange("90d", "2026-03-10")).toEqual({
+        startDate: "2025-12-10",
+        endDate: "2026-03-10",
+      });
+      expect(computePresetDateRange("1y", "2026-03-10")).toEqual({
+        startDate: "2025-03-10",
+        endDate: "2026-03-10",
+      });
+      expect(computePresetDateRange("all", "2026-03-10")).toEqual({
+        startDate: "2011-01-01",
+        endDate: "2026-03-10",
+      });
     });
   });
 

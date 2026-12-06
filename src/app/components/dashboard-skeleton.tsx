@@ -11,7 +11,7 @@ export default function DashboardSkeleton() {
     >
       <div
         style={{
-          minHeight: 260,
+          minHeight: 480,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",

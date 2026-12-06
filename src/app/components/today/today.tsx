@@ -9,21 +9,36 @@ import {
   Select,
   SelectChangeEvent,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Typography,
 } from "@mui/material";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  CRYPTO_EXCHANGES,
+  type ConversionDirection,
+  type CryptoExchangeId,
   type TodayRates,
   calculateBrechaPercent,
+  convertAmount,
+  createUnavailableCryptoExchanges,
+  findBestCryptoExchanges,
   formatLastUpdateArt,
   isValidUsdAmountInput,
   parseUsdAmountInput,
+  resolveExchange,
+  sortCryptoExchangesBySpread,
 } from "@/lib/currency";
+import { updateQueryParams } from "@/lib/url-state";
 
 const INITIAL_RATES: TodayRates = {
   oficial: { value_sell: 0, value_buy: 0 },
   blue: { value_sell: 0, value_buy: 0 },
   crypto: { value_sell: 0, value_buy: 0 },
+  mep: null,
+  ccl: null,
+  tarjeta: null,
+  cryptoExchanges: createUnavailableCryptoExchanges(),
   exchange: "binance",
   cryptoAvailable: true,
   lastUpdate: null,
@@ -33,11 +48,19 @@ const QUOTE_COLORS = {
   oficial: "#4ade80",
   blue: "#6ea8fe",
   crypto: "#facc15",
+  mep: "#c084fc",
+  ccl: "#fb923c",
+  tarjeta: "#f472b6",
 } as const;
 
-const arsFormatter = new Intl.NumberFormat("es-AR", {
+const amountFormatter = new Intl.NumberFormat("es-AR", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
+});
+
+const comparatorAmountFormatter = new Intl.NumberFormat("es-AR", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
 });
 
 const percentFormatter = new Intl.NumberFormat("es-AR", {
@@ -45,9 +68,10 @@ const percentFormatter = new Intl.NumberFormat("es-AR", {
   maximumFractionDigits: 1,
 });
 
-function formatCurrencyCell(
-  unitPrice: number,
-  multiplier: number | null,
+function formatConvertedCell(
+  unitPrice: number | null | undefined,
+  amount: number | null,
+  direction: ConversionDirection,
   isLoading: boolean,
   isAvailable: boolean
 ): string {
@@ -57,31 +81,110 @@ function formatCurrencyCell(
   if (!isAvailable) {
     return "N/D";
   }
-  if (multiplier === null) {
+  if (unitPrice === null || unitPrice === undefined || unitPrice <= 0) {
     return "—";
   }
-  return `$\u00A0${arsFormatter.format(unitPrice * multiplier)}`;
+  if (amount === null) {
+    return "—";
+  }
+  const converted = convertAmount(amount, unitPrice, direction);
+  if (converted === null) {
+    return "—";
+  }
+  const prefix = direction === "ars-to-usd" ? "US$" : "$";
+  return `${prefix}\u00A0${amountFormatter.format(converted)}`;
+}
+
+function formatUnitArs(
+  value: number,
+  isLoading: boolean,
+  isAvailable: boolean
+): string {
+  if (isLoading) {
+    return "…";
+  }
+  if (!isAvailable || value <= 0) {
+    return "N/D";
+  }
+  return `$\u00A0${comparatorAmountFormatter.format(value)}`;
 }
 
 interface TodayProps {
   initialData?: TodayRates;
+  initialExchange?: CryptoExchangeId;
+  initialDirection?: ConversionDirection;
 }
 
-export default function Today({ initialData }: TodayProps) {
+export default function Today({
+  initialData,
+  initialExchange = "binance",
+  initialDirection = "usd-to-ars",
+}: TodayProps) {
   const [rates, setRates] = useState<TodayRates>(initialData ?? INITIAL_RATES);
-  const [exchange, setExchange] = useState(initialData?.exchange ?? "binance");
-  const [amountInput, setAmountInput] = useState("1");
+  const [exchange, setExchange] = useState<CryptoExchangeId>(
+    initialData?.exchange ?? initialExchange
+  );
+  const [direction, setDirection] =
+    useState<ConversionDirection>(initialDirection);
+  const [amountInput, setAmountInput] = useState(
+    initialDirection === "ars-to-usd" ? "1000" : "1"
+  );
   const [loading, setLoading] = useState(!initialData);
   const [hasLoaded, setHasLoaded] = useState(Boolean(initialData));
   const [shouldFetch, setShouldFetch] = useState(!initialData);
   const [error, setError] = useState("");
   const [retryCount, setRetryCount] = useState(0);
 
-  const multiplier = parseUsdAmountInput(amountInput);
+  const amount = parseUsdAmountInput(amountInput);
+
+  const applyExchangeSelection = (nextExchange: CryptoExchangeId) => {
+    setExchange(nextExchange);
+    updateQueryParams({
+      exchange: nextExchange === "binance" ? null : nextExchange,
+    });
+
+    const cachedEntry = rates.cryptoExchanges.find(
+      (item) => item.exchange === nextExchange
+    );
+    if (hasLoaded && cachedEntry) {
+      setRates((prev) => ({
+        ...prev,
+        exchange: nextExchange,
+        crypto: cachedEntry.available
+          ? {
+              value_sell: cachedEntry.value_sell,
+              value_buy: cachedEntry.value_buy,
+            }
+          : { value_sell: 0, value_buy: 0 },
+        cryptoAvailable: cachedEntry.available,
+      }));
+      return;
+    }
+
+    setShouldFetch(true);
+  };
 
   const handleExchangeChange = (event: SelectChangeEvent) => {
-    setExchange(event.target.value);
-    setShouldFetch(true);
+    const next = resolveExchange(event.target.value);
+    applyExchangeSelection(next);
+  };
+
+  const handleDirectionChange = (
+    _event: React.MouseEvent<HTMLElement>,
+    nextDirection: ConversionDirection | null
+  ) => {
+    if (!nextDirection || nextDirection === direction) {
+      return;
+    }
+    setDirection(nextDirection);
+    updateQueryParams({
+      dir: nextDirection === "usd-to-ars" ? null : nextDirection,
+    });
+    if (nextDirection === "ars-to-usd" && amountInput === "1") {
+      setAmountInput("1000");
+    } else if (nextDirection === "usd-to-ars" && amountInput === "1000") {
+      setAmountInput("1");
+    }
   };
 
   const handleAmountChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -89,6 +192,10 @@ export default function Today({ initialData }: TodayProps) {
     if (isValidUsdAmountInput(next)) {
       setAmountInput(next);
     }
+  };
+
+  const handleResetAmount = () => {
+    setAmountInput(direction === "ars-to-usd" ? "1000" : "1");
   };
 
   const handleRetry = () => {
@@ -122,11 +229,17 @@ export default function Today({ initialData }: TodayProps) {
           oficial: data.oficial,
           blue: data.blue,
           crypto: data.crypto,
-          exchange: data.exchange ?? exchange,
+          mep: data.mep ?? null,
+          ccl: data.ccl ?? null,
+          tarjeta: data.tarjeta ?? null,
+          cryptoExchanges:
+            data.cryptoExchanges ?? createUnavailableCryptoExchanges(),
+          exchange: resolveExchange(data.exchange ?? exchange),
           cryptoAvailable: data.cryptoAvailable ?? true,
           lastUpdate: data.lastUpdate ?? null,
         });
         setHasLoaded(true);
+        setShouldFetch(false);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
@@ -147,21 +260,156 @@ export default function Today({ initialData }: TodayProps) {
   const isBaseLoading = loading && !hasLoaded;
   const baseAvailable = hasLoaded;
   const cryptoAvailable = hasLoaded && rates.cryptoAvailable;
+  const mepAvailable = hasLoaded && rates.mep !== null;
+  const cclAvailable = hasLoaded && rates.ccl !== null;
+  const tarjetaAvailable = hasLoaded && rates.tarjeta !== null;
+
+  const quoteColumns = [
+    {
+      id: "oficial",
+      label: "Oficial",
+      color: QUOTE_COLORS.oficial,
+      sell: formatConvertedCell(
+        rates.oficial.value_sell,
+        amount,
+        direction,
+        isBaseLoading,
+        baseAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.oficial.value_buy,
+        amount,
+        direction,
+        isBaseLoading,
+        baseAvailable
+      ),
+    },
+    {
+      id: "blue",
+      label: "Blue",
+      color: QUOTE_COLORS.blue,
+      sell: formatConvertedCell(
+        rates.blue.value_sell,
+        amount,
+        direction,
+        isBaseLoading,
+        baseAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.blue.value_buy,
+        amount,
+        direction,
+        isBaseLoading,
+        baseAvailable
+      ),
+    },
+    {
+      id: "crypto",
+      label: "Cripto",
+      color: QUOTE_COLORS.crypto,
+      sell: formatConvertedCell(
+        rates.crypto.value_sell,
+        amount,
+        direction,
+        loading,
+        cryptoAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.crypto.value_buy,
+        amount,
+        direction,
+        loading,
+        cryptoAvailable
+      ),
+    },
+    {
+      id: "mep",
+      label: "MEP",
+      color: QUOTE_COLORS.mep,
+      sell: formatConvertedCell(
+        rates.mep?.value_sell,
+        amount,
+        direction,
+        isBaseLoading,
+        mepAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.mep?.value_buy,
+        amount,
+        direction,
+        isBaseLoading,
+        mepAvailable
+      ),
+    },
+    {
+      id: "ccl",
+      label: "CCL",
+      color: QUOTE_COLORS.ccl,
+      sell: formatConvertedCell(
+        rates.ccl?.value_sell,
+        amount,
+        direction,
+        isBaseLoading,
+        cclAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.ccl?.value_buy,
+        amount,
+        direction,
+        isBaseLoading,
+        cclAvailable
+      ),
+    },
+    {
+      id: "tarjeta",
+      label: "Tarjeta",
+      color: QUOTE_COLORS.tarjeta,
+      sell: formatConvertedCell(
+        rates.tarjeta?.value_sell,
+        amount,
+        direction,
+        isBaseLoading,
+        tarjetaAvailable
+      ),
+      buy: formatConvertedCell(
+        rates.tarjeta?.value_buy,
+        amount,
+        direction,
+        isBaseLoading,
+        tarjetaAvailable
+      ),
+    },
+  ];
 
   const brecha = hasLoaded
     ? calculateBrechaPercent(rates.oficial.value_sell, rates.blue.value_sell)
     : null;
   const formattedLastUpdate = formatLastUpdateArt(rates.lastUpdate);
 
+  const sortedCryptoExchanges = useMemo(
+    () => sortCryptoExchangesBySpread(rates.cryptoExchanges),
+    [rates.cryptoExchanges]
+  );
+
+  const exchangeHighlights = useMemo(
+    () => findBestCryptoExchanges(sortedCryptoExchanges),
+    [sortedCryptoExchanges]
+  );
+
+  const isArsToUsd = direction === "ars-to-usd";
+  const tableAriaLabel = isArsToUsd
+    ? "Conversión de pesos argentinos a dólares"
+    : "Cotizaciones de hoy en pesos argentinos";
+
   return (
-    <Box component="section" sx={{ px: 2, mb: 3 }}>
+    <Box component="section" sx={{ px: 2, mb: 4 }}>
       <Typography
         variant="h4"
         component="h1"
         sx={{
           textAlign: "center",
           fontWeight: 600,
-          mb: 2,
+          mb: 2.5,
           textWrap: "balance",
         }}
       >
@@ -171,36 +419,59 @@ export default function Today({ initialData }: TodayProps) {
       <Box
         sx={{
           display: "flex",
-          justifyContent: { xs: "space-evenly", sm: "center" },
-          flexDirection: { xs: "column", sm: "row" },
-          alignItems: { xs: "center", sm: "flex-start" },
-          gap: { xs: 3, sm: 6 },
+          justifyContent: "center",
+          flexDirection: { xs: "column", lg: "row" },
+          alignItems: { xs: "center", lg: "flex-start" },
+          gap: { xs: 3, lg: 5 },
+          maxWidth: 1120,
+          mx: "auto",
         }}
       >
-        <Box>
+        <Box sx={{ width: { xs: "100%", sm: "auto" }, maxWidth: 360 }}>
           <Typography
             variant="subtitle1"
             component="h2"
             sx={{
-              textAlign: { xs: "center", sm: "left" },
+              textAlign: { xs: "center", lg: "left" },
               fontWeight: 500,
               mb: 1.5,
             }}
           >
-            Conversor a pesos
+            {isArsToUsd ? "Conversor a dólares" : "Conversor a pesos"}
           </Typography>
+
           <Box
             sx={{
               display: "flex",
-              justifyContent: { xs: "center", sm: "flex-start" },
+              justifyContent: { xs: "center", lg: "flex-start" },
+              mb: 1.5,
+            }}
+          >
+            <ToggleButtonGroup
+              value={direction}
+              exclusive
+              onChange={handleDirectionChange}
+              size="small"
+              aria-label="Dirección de conversión"
+            >
+              <ToggleButton value="usd-to-ars">USD → ARS</ToggleButton>
+              <ToggleButton value="ars-to-usd">ARS → USD</ToggleButton>
+            </ToggleButtonGroup>
+          </Box>
+
+          <Box
+            sx={{
+              display: "flex",
+              justifyContent: { xs: "center", lg: "flex-start" },
               alignItems: "center",
+              flexWrap: "wrap",
               gap: 1.5,
             }}
           >
             <TextField
-              id="usd-amount"
-              name="usdAmount"
-              label="USD"
+              id="conversion-amount"
+              name="conversionAmount"
+              label={isArsToUsd ? "ARS" : "USD"}
               type="text"
               autoComplete="off"
               value={amountInput}
@@ -208,7 +479,7 @@ export default function Today({ initialData }: TodayProps) {
               inputProps={{ inputMode: "decimal" }}
               InputLabelProps={{ shrink: true }}
               sx={{
-                width: 120,
+                width: 132,
                 "& input": {
                   fontVariantNumeric: "tabular-nums",
                 },
@@ -216,29 +487,98 @@ export default function Today({ initialData }: TodayProps) {
             />
             <Button
               variant="contained"
-              onClick={() => setAmountInput("1")}
+              onClick={handleResetAmount}
               sx={{ whiteSpace: "nowrap" }}
             >
-              Restablecer 1 USD
+              {isArsToUsd ? "Restablecer 1000 ARS" : "Restablecer 1 USD"}
             </Button>
           </Box>
         </Box>
 
-        <Box sx={{ width: { xs: "100%", sm: "auto" }, maxWidth: 520 }}>
-          <Box sx={{ overflowX: "auto", width: "100%" }}>
+        <Box sx={{ width: "100%", maxWidth: 740, minWidth: 0 }}>
+          <Box
+            sx={{
+              display: { xs: "block", md: "none" },
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              borderRadius: 1.5,
+              overflow: "hidden",
+            }}
+          >
             <Box
               component="table"
-              aria-label="Cotizaciones de hoy en pesos argentinos"
+              aria-label={tableAriaLabel}
               sx={{
                 width: "100%",
                 borderCollapse: "collapse",
                 fontVariantNumeric: "tabular-nums",
-                fontSize: { xs: "0.875rem", sm: "1rem" },
+                fontSize: "0.9375rem",
                 "& th, & td": {
-                  px: { xs: 0.75, sm: 2 },
-                  py: 0.75,
+                  px: 1.25,
+                  py: 0.9,
                   textAlign: "right",
                   whiteSpace: "nowrap",
+                  borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+                },
+                "& th:first-child, & td:first-child": {
+                  textAlign: "left",
+                },
+                "& thead th": {
+                  fontWeight: 600,
+                  backgroundColor: "rgba(255, 255, 255, 0.04)",
+                  borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
+                },
+                "& tbody tr:last-child th, & tbody tr:last-child td": {
+                  borderBottom: "none",
+                },
+              }}
+            >
+              <thead>
+                <tr>
+                  <th scope="col">Dólar</th>
+                  <th scope="col">Venta</th>
+                  <th scope="col">Compra</th>
+                </tr>
+              </thead>
+              <tbody>
+                {quoteColumns.map((quote) => (
+                  <tr key={quote.id}>
+                    <th
+                      scope="row"
+                      style={{ color: quote.color, fontWeight: 600 }}
+                    >
+                      {quote.label}
+                    </th>
+                    <td style={{ color: quote.color }}>{quote.sell}</td>
+                    <td style={{ color: quote.color }}>{quote.buy}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Box>
+          </Box>
+
+          <Box
+            sx={{
+              display: { xs: "none", md: "block" },
+              overflowX: "auto",
+              width: "100%",
+              border: "1px solid rgba(255, 255, 255, 0.12)",
+              borderRadius: 1.5,
+            }}
+          >
+            <Box
+              component="table"
+              aria-label={tableAriaLabel}
+              sx={{
+                width: "100%",
+                borderCollapse: "collapse",
+                fontVariantNumeric: "tabular-nums",
+                fontSize: "0.95rem",
+                "& th, & td": {
+                  px: 1.5,
+                  py: 0.9,
+                  textAlign: "right",
+                  whiteSpace: "nowrap",
+                  borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
                 },
                 "& tbody th": {
                   textAlign: "left",
@@ -246,80 +586,46 @@ export default function Today({ initialData }: TodayProps) {
                 },
                 "& thead th": {
                   fontWeight: 600,
+                  backgroundColor: "rgba(255, 255, 255, 0.04)",
                   borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
+                },
+                "& tbody tr:last-child th, & tbody tr:last-child td": {
+                  borderBottom: "none",
                 },
               }}
             >
-            <thead>
-              <tr>
-                <th scope="col" aria-label="Operación" />
-                <th scope="col" style={{ color: QUOTE_COLORS.oficial }}>
-                  Oficial
-                </th>
-                <th scope="col" style={{ color: QUOTE_COLORS.blue }}>
-                  Blue
-                </th>
-                <th scope="col" style={{ color: QUOTE_COLORS.crypto }}>
-                  Cripto
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row">Venta</th>
-                <td style={{ color: QUOTE_COLORS.oficial }}>
-                  {formatCurrencyCell(
-                    rates.oficial.value_sell,
-                    multiplier,
-                    isBaseLoading,
-                    baseAvailable
-                  )}
-                </td>
-                <td style={{ color: QUOTE_COLORS.blue }}>
-                  {formatCurrencyCell(
-                    rates.blue.value_sell,
-                    multiplier,
-                    isBaseLoading,
-                    baseAvailable
-                  )}
-                </td>
-                <td style={{ color: QUOTE_COLORS.crypto }}>
-                  {formatCurrencyCell(
-                    rates.crypto.value_sell,
-                    multiplier,
-                    loading,
-                    cryptoAvailable
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <th scope="row">Compra</th>
-                <td style={{ color: QUOTE_COLORS.oficial }}>
-                  {formatCurrencyCell(
-                    rates.oficial.value_buy,
-                    multiplier,
-                    isBaseLoading,
-                    baseAvailable
-                  )}
-                </td>
-                <td style={{ color: QUOTE_COLORS.blue }}>
-                  {formatCurrencyCell(
-                    rates.blue.value_buy,
-                    multiplier,
-                    isBaseLoading,
-                    baseAvailable
-                  )}
-                </td>
-                <td style={{ color: QUOTE_COLORS.crypto }}>
-                  {formatCurrencyCell(
-                    rates.crypto.value_buy,
-                    multiplier,
-                    loading,
-                    cryptoAvailable
-                  )}
-                </td>
-              </tr>
-            </tbody>
+              <thead>
+                <tr>
+                  <th scope="col" aria-label="Operación" />
+                  {quoteColumns.map((quote) => (
+                    <th
+                      key={quote.id}
+                      scope="col"
+                      style={{ color: quote.color }}
+                    >
+                      {quote.label}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">Venta</th>
+                  {quoteColumns.map((quote) => (
+                    <td key={quote.id} style={{ color: quote.color }}>
+                      {quote.sell}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <th scope="row">Compra</th>
+                  {quoteColumns.map((quote) => (
+                    <td key={quote.id} style={{ color: quote.color }}>
+                      {quote.buy}
+                    </td>
+                  ))}
+                </tr>
+              </tbody>
             </Box>
           </Box>
 
@@ -328,6 +634,7 @@ export default function Today({ initialData }: TodayProps) {
               display: "flex",
               justifyContent: "space-between",
               alignItems: "center",
+              flexWrap: "wrap",
               mt: 2,
               gap: 2,
             }}
@@ -335,7 +642,7 @@ export default function Today({ initialData }: TodayProps) {
             <Typography component="span" variant="body1">
               Exchange cripto
             </Typography>
-            <FormControl size="small" sx={{ minWidth: 140 }}>
+            <FormControl size="small" sx={{ minWidth: 150 }}>
               <InputLabel id="crypto-exchange-label">Exchange</InputLabel>
               <Select
                 labelId="crypto-exchange-label"
@@ -344,11 +651,11 @@ export default function Today({ initialData }: TodayProps) {
                 value={exchange}
                 onChange={handleExchangeChange}
               >
-                <MenuItem value="binance">Binance</MenuItem>
-                <MenuItem value="lemoncash">Lemon</MenuItem>
-                <MenuItem value="bitsoalpha">Bitso</MenuItem>
-                <MenuItem value="belo">Belo</MenuItem>
-                <MenuItem value="buenbit">Buenbit</MenuItem>
+                {CRYPTO_EXCHANGES.map((item) => (
+                  <MenuItem key={item.id} value={item.id}>
+                    {item.label}
+                  </MenuItem>
+                ))}
               </Select>
             </FormControl>
           </Box>
@@ -397,6 +704,188 @@ export default function Today({ initialData }: TodayProps) {
               </Button>
             </Box>
           ) : null}
+        </Box>
+      </Box>
+
+      <Box sx={{ mt: 3.5, maxWidth: 740, mx: "auto" }}>
+        <Typography
+          variant="subtitle1"
+          component="h2"
+          sx={{ fontWeight: 500, mb: 1 }}
+        >
+          Comparador de exchanges cripto (USDT/ARS)
+        </Typography>
+        <Box
+          sx={{
+            overflowX: "auto",
+            width: "100%",
+            border: "1px solid rgba(255, 255, 255, 0.12)",
+            borderRadius: 1.5,
+          }}
+        >
+          <Box
+            component="table"
+            aria-label="Comparador de exchanges cripto USDT a ARS"
+            sx={{
+              width: "100%",
+              borderCollapse: "collapse",
+              fontVariantNumeric: "tabular-nums",
+              fontSize: { xs: "0.875rem", sm: "0.95rem" },
+              "& th, & td": {
+                px: { xs: 1.25, sm: 1.5 },
+                py: 0.9,
+                textAlign: "right",
+                whiteSpace: "nowrap",
+                borderBottom: "1px solid rgba(255, 255, 255, 0.08)",
+              },
+              "& th:first-child, & td:first-child": {
+                textAlign: "left",
+              },
+              "& thead th": {
+                fontWeight: 600,
+                backgroundColor: "rgba(255, 255, 255, 0.04)",
+                borderBottom: "1px solid rgba(255, 255, 255, 0.16)",
+              },
+              "& tbody tr:last-child th, & tbody tr:last-child td": {
+                borderBottom: "none",
+              },
+            }}
+          >
+            <thead>
+              <tr>
+                <th scope="col">Exchange</th>
+                <th scope="col">Venta</th>
+                <th scope="col">Compra</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sortedCryptoExchanges.map((item) => {
+                const isBestSell =
+                  hasLoaded &&
+                  exchangeHighlights.bestSellExchanges.includes(item.exchange);
+                const isBestBuy =
+                  hasLoaded &&
+                  exchangeHighlights.bestBuyExchanges.includes(item.exchange);
+                const isSelected = item.exchange === exchange;
+
+                return (
+                  <tr
+                    key={item.exchange}
+                    style={{
+                      backgroundColor: isSelected
+                        ? "rgba(110, 168, 254, 0.12)"
+                        : "transparent",
+                    }}
+                  >
+                    <th
+                      scope="row"
+                      style={{ fontWeight: isSelected ? 700 : 500 }}
+                    >
+                      <Button
+                        variant="text"
+                        size="small"
+                        onClick={() => applyExchangeSelection(item.exchange)}
+                        aria-pressed={isSelected}
+                        sx={{
+                          px: 0.75,
+                          py: 0.5,
+                          ml: -0.75,
+                          minWidth: 0,
+                          minHeight: 32,
+                          color: isSelected ? "#6ea8fe" : "#ffffff",
+                          fontWeight: isSelected ? 700 : 500,
+                          textTransform: "none",
+                          justifyContent: "flex-start",
+                        }}
+                      >
+                        <span translate="no">{item.label}</span>
+                      </Button>
+                    </th>
+                    <td
+                      style={{
+                        color: isBestSell ? QUOTE_COLORS.oficial : "#ffffff",
+                        fontWeight: isBestSell ? 700 : 400,
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          display: "inline-flex",
+                          flexDirection: "column",
+                          alignItems: "flex-end",
+                          gap: 0.35,
+                        }}
+                      >
+                        <span>
+                          {formatUnitArs(
+                            item.value_sell,
+                            isBaseLoading,
+                            hasLoaded && item.available
+                          )}
+                        </span>
+                        {isBestSell ? (
+                          <Box
+                            component="span"
+                            sx={{
+                              px: 0.75,
+                              py: 0.15,
+                              borderRadius: 1,
+                              fontSize: "0.7rem",
+                              lineHeight: 1.3,
+                              fontWeight: 600,
+                              backgroundColor: "#14532d",
+                              color: "#dcfce7",
+                            }}
+                          >
+                            Mejor venta
+                          </Box>
+                        ) : null}
+                      </Box>
+                    </td>
+                    <td
+                      style={{
+                        color: isBestBuy ? QUOTE_COLORS.blue : "#ffffff",
+                        fontWeight: isBestBuy ? 700 : 400,
+                      }}
+                    >
+                      <Box
+                        sx={{
+                          display: "inline-flex",
+                          flexDirection: "column",
+                          alignItems: "flex-end",
+                          gap: 0.35,
+                        }}
+                      >
+                        <span>
+                          {formatUnitArs(
+                            item.value_buy,
+                            isBaseLoading,
+                            hasLoaded && item.available
+                          )}
+                        </span>
+                        {isBestBuy ? (
+                          <Box
+                            component="span"
+                            sx={{
+                              px: 0.75,
+                              py: 0.15,
+                              borderRadius: 1,
+                              fontSize: "0.7rem",
+                              lineHeight: 1.3,
+                              fontWeight: 600,
+                              backgroundColor: "#1e3a8a",
+                              color: "#dbeafe",
+                            }}
+                          >
+                            Mejor compra
+                          </Box>
+                        ) : null}
+                      </Box>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Box>
         </Box>
       </Box>
     </Box>
