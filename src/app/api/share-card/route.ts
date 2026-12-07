@@ -1,13 +1,21 @@
-import { NextResponse, connection } from "next/server";
-import { logApiError, serializeError } from "@/lib/currency";
+import { type NextRequest, NextResponse, connection } from "next/server";
+import { ALLOWED_EXCHANGES, logApiError, serializeError } from "@/lib/currency";
 import { TODAY_CACHE_CONTROL } from "@/lib/quotes";
 import { getShareCardData, renderShareCardImage } from "@/lib/share-card";
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   await connection();
 
+  const rawExchange = request.nextUrl.searchParams.get("exchange");
+  if (rawExchange && !ALLOWED_EXCHANGES.has(rawExchange)) {
+    return NextResponse.json(
+      { error: "Exchange inválido." },
+      { status: 400 }
+    );
+  }
+
   try {
-    const result = await getShareCardData("/api/share-card");
+    const result = await getShareCardData("/api/share-card", rawExchange);
     if (!result.ok) {
       return NextResponse.json({ error: result.error }, { status: 502 });
     }

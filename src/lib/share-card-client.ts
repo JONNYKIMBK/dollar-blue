@@ -1,4 +1,4 @@
-import { formatArtDate } from "@/lib/currency";
+import { type CryptoExchangeId, formatArtDate } from "@/lib/currency";
 
 export type ShareCardMethod = "web_share" | "clipboard" | "download";
 
@@ -42,8 +42,16 @@ export interface ShareCardClientDeps {
   documentImpl?: ShareCardDocumentLike;
   urlImpl?: ShareCardUrlLike;
   shareUrl?: string;
+  exchange?: CryptoExchangeId;
   now?: () => Date;
   scheduleRevoke?: (callback: () => void) => void;
+}
+
+export function buildShareCardEndpoint(exchange?: CryptoExchangeId): string {
+  if (!exchange) {
+    return "/api/share-card";
+  }
+  return `/api/share-card?exchange=${encodeURIComponent(exchange)}`;
 }
 
 export function buildShareCardFilename(date: Date = new Date()): string {
@@ -102,8 +110,9 @@ export async function shareQuoteCard(
       typeof AbortSignal.timeout === "function"
         ? AbortSignal.timeout(10_000)
         : undefined;
+    const endpoint = buildShareCardEndpoint(deps.exchange);
     const response = await fetchImpl(
-      "/api/share-card",
+      endpoint,
       signal ? { signal } : undefined
     );
     if (!response.ok) {
@@ -135,7 +144,7 @@ export async function shareQuoteCard(
       const fullShareData: ShareData = {
         files: [file],
         title: "Cotización del dólar hoy",
-        text: "Cotizaciones del dólar en Argentina — dollar-blue.vercel.app",
+        text: "Cotizaciones del dólar en Argentina",
         url: shareUrl,
       };
       const fileOnlyShareData: ShareData = { files: [file] };
