@@ -24,17 +24,22 @@ import {
   UPSTREAM_TIMEOUT_MS,
   calculateBrechaPercent,
   calculateDailyVariation,
+  compareIsoDates,
   createUnavailableCryptoExchanges,
   formatArtDate,
   formatUtcDate,
+  isPositiveFiniteNumber,
   isValidIsoDate,
   isWeekdayUtc,
   logApiError,
   normalizeEpochTimestamp,
   normalizeIsoTimestamp,
+  parseAllowedExchange,
   parseUtcDate,
+  parseValidIsoDate,
   pickLatestTimestamp,
   resolveExchange,
+  selectCryptoQuote,
   serializeError,
 } from "@/lib/currency";
 
@@ -43,11 +48,7 @@ export const TODAY_CACHE_CONTROL =
 export const GRAPH_CACHE_CONTROL =
   "public, s-maxage=300, stale-while-revalidate=600";
 
-export const GRAPH_HEADER_ROW: string[] = [
-  "Fecha",
-  "Valor oficial",
-  "Valor blue",
-];
+const GRAPH_HEADER_ROW: string[] = ["Fecha", "Valor oficial", "Valor blue"];
 
 export const CACHE_TAGS = {
   bluelyticsLatest: "bluelytics-latest",
@@ -129,15 +130,15 @@ export interface NormalizedLatestQuote {
   lastUpdate: string | null;
 }
 
-export interface DailyHistoricalQuote {
+interface DailyHistoricalQuote {
   oficial: BluelyticsQuote;
   blue: BluelyticsQuote;
 }
 
-export type HistoricalIndex = Record<string, DailyHistoricalQuote>;
-export type DailyQuoteIndex = Record<string, QuoteRate>;
+type HistoricalIndex = Record<string, DailyHistoricalQuote>;
+type DailyQuoteIndex = Record<string, QuoteRate>;
 
-export interface HistoricalSeriesPayload {
+interface HistoricalSeriesPayload {
   data: GraphTableRow[];
   points: GraphPoint[];
 }
@@ -146,7 +147,7 @@ export type ServiceResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: string };
 
-export interface HistoricalRatesParams {
+interface HistoricalRatesParams {
   startDate?: string;
   endDate?: string;
   exchange?: string;
@@ -154,19 +155,19 @@ export interface HistoricalRatesParams {
   logRoute?: string;
 }
 
-export interface InitialDashboardParams {
+interface InitialDashboardParams {
   todayArt: string;
   exchange?: string | null;
   startDate?: string;
   endDate?: string;
 }
 
-export interface InitialDashboardData {
+interface InitialDashboardData {
   todayRates: TodayRates | null;
   graphPoints: GraphPoint[] | null;
 }
 
-export type GraphRangeValidation =
+type GraphRangeValidation =
   | { ok: true; startDate?: string; endDate: string; todayArt: string }
   | { ok: false; error: string };
 
@@ -293,7 +294,7 @@ export function normalizeCriptoYaAllQuotes(
   });
 }
 
-export function normalizeDolarApiQuote(
+function normalizeDolarApiQuote(
   entry: DolarApiEntry | undefined
 ): QuoteRate | null {
   if (!entry) {
@@ -345,10 +346,8 @@ export function buildHistoricalIndex(
   >();
 
   for (const entry of entries) {
-    if (
-      !isValidIsoDate(entry.date) ||
-      !isWeekdayUtc(parseUtcDate(entry.date))
-    ) {
+    const parsedDate = parseValidIsoDate(entry.date);
+    if (!parsedDate || !isWeekdayUtc(parsedDate)) {
       continue;
     }
 
@@ -394,10 +393,11 @@ export function buildArgentinaDatosIndex(
     if (!entry || typeof entry !== "object" || !entry.fecha) {
       continue;
     }
-    if (!isValidIsoDate(entry.fecha)) {
+    const parsedDate = parseValidIsoDate(entry.fecha);
+    if (!parsedDate) {
       continue;
     }
-    if (options.weekdaysOnly && !isWeekdayUtc(parseUtcDate(entry.fecha))) {
+    if (options.weekdaysOnly && !isWeekdayUtc(parsedDate)) {
       continue;
     }
 
@@ -553,7 +553,24 @@ function pointsToTableRows(points: GraphPoint[]): GraphDataRow[] {
   ]);
 }
 
-export function buildHistoricalRows(params: {
+function createHistoricalRow(
+  date: string,
+  oficial: BluelyticsQuote,
+  blue: BluelyticsQuote,
+  crypto: BluelyticsQuote | null = null
+): GraphDataRow {
+  return [
+    date,
+    oficial.value_sell,
+    oficial.value_buy,
+    blue.value_sell,
+    blue.value_buy,
+    crypto?.value_sell ?? 0,
+    crypto?.value_buy ?? 0,
+  ];
+}
+
+function buildHistoricalRows(params: {
   index: HistoricalIndex;
   startDate?: string;
   endDate: string;
@@ -568,20 +585,12 @@ export function buildHistoricalRows(params: {
   if (startDate) {
     const matchingDates = Object.keys(index)
       .filter((date) => date >= startDate && date <= endDate)
-      .sort();
+      .sort(compareIsoDates);
 
     for (const day of matchingDates) {
       const dayQuotes = index[day];
       if (dayQuotes) {
-        rows.push([
-          day,
-          dayQuotes.oficial.value_sell,
-          dayQuotes.oficial.value_buy,
-          dayQuotes.blue.value_sell,
-          dayQuotes.blue.value_buy,
-          0,
-          0,
-        ]);
+        rows.push(createHistoricalRow(day, dayQuotes.oficial, dayQuotes.blue));
       }
     }
 
@@ -591,15 +600,14 @@ export function buildHistoricalRows(params: {
       !index[todayArt] &&
       todayLatest
     ) {
-      rows.push([
-        todayArt,
-        todayLatest.oficial.value_sell,
-        todayLatest.oficial.value_buy,
-        todayLatest.blue.value_sell,
-        todayLatest.blue.value_buy,
-        todayCrypto?.value_sell ?? 0,
-        todayCrypto?.value_buy ?? 0,
-      ]);
+      rows.push(
+        createHistoricalRow(
+          todayArt,
+          todayLatest.oficial,
+          todayLatest.blue,
+          todayCrypto
+        )
+      );
     }
 
     return rows;
@@ -612,29 +620,22 @@ export function buildHistoricalRows(params: {
 
   if (isEndToday) {
     if (todayLatest) {
-      rows.push([
-        todayArt,
-        todayLatest.oficial.value_sell,
-        todayLatest.oficial.value_buy,
-        todayLatest.blue.value_sell,
-        todayLatest.blue.value_buy,
-        todayCrypto?.value_sell ?? 0,
-        todayCrypto?.value_buy ?? 0,
-      ]);
+      rows.push(
+        createHistoricalRow(
+          todayArt,
+          todayLatest.oficial,
+          todayLatest.blue,
+          todayCrypto
+        )
+      );
     }
   } else if (isWeekdayUtc(cursor)) {
     weekdaysFound++;
     const dayQuotes = index[endDate];
     if (dayQuotes) {
-      rows.push([
-        endDate,
-        dayQuotes.oficial.value_sell,
-        dayQuotes.oficial.value_buy,
-        dayQuotes.blue.value_sell,
-        dayQuotes.blue.value_buy,
-        0,
-        0,
-      ]);
+      rows.push(
+        createHistoricalRow(endDate, dayQuotes.oficial, dayQuotes.blue)
+      );
     }
   }
 
@@ -650,15 +651,7 @@ export function buildHistoricalRows(params: {
     const day = formatUtcDate(cursor);
     const dayQuotes = index[day];
     if (dayQuotes) {
-      rows.push([
-        day,
-        dayQuotes.oficial.value_sell,
-        dayQuotes.oficial.value_buy,
-        dayQuotes.blue.value_sell,
-        dayQuotes.blue.value_buy,
-        0,
-        0,
-      ]);
+      rows.push(createHistoricalRow(day, dayQuotes.oficial, dayQuotes.blue));
     }
   }
 
@@ -666,20 +659,30 @@ export function buildHistoricalRows(params: {
   return rows;
 }
 
+async function fetchUpstreamJson(
+  url: string,
+  label: string
+): Promise<unknown> {
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+  });
+
+  if (!response.ok) {
+    throw new Error(`${label} HTTP ${response.status}`);
+  }
+
+  return response.json();
+}
+
 export async function getBluelyticsLatest(): Promise<NormalizedLatestQuote> {
   "use cache";
   cacheLife(QUOTES_CACHE_LIFE);
   cacheTag(CACHE_TAGS.bluelyticsLatest);
 
-  const response = await fetch(getBluelyticsLatestUrl(), {
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Bluelytics latest HTTP ${response.status}`);
-  }
-
-  const payload = (await response.json()) as BluelyticsLatestResponse;
+  const payload = (await fetchUpstreamJson(
+    getBluelyticsLatestUrl(),
+    "Bluelytics latest"
+  )) as BluelyticsLatestResponse;
   const normalized = normalizeLatestQuote(payload);
 
   if (!normalized) {
@@ -700,15 +703,10 @@ export async function getCriptoYaQuote(
   cacheLife(QUOTES_CACHE_LIFE);
   cacheTag(CACHE_TAGS.criptoya, `${CACHE_TAGS.criptoya}-${exchange}`);
 
-  const response = await fetch(getCriptoYaExchangeUrl(exchange), {
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    throw new Error(`CriptoYa ${exchange} HTTP ${response.status}`);
-  }
-
-  const payload = (await response.json()) as CriptoYaResponse;
+  const payload = (await fetchUpstreamJson(
+    getCriptoYaExchangeUrl(exchange),
+    `CriptoYa ${exchange}`
+  )) as CriptoYaResponse;
   const normalized = normalizeCriptoYaQuote(payload);
 
   if (!normalized) {
@@ -723,15 +721,7 @@ export async function getCriptoYaAllQuotes(): Promise<CryptoExchangeQuote[]> {
   cacheLife(QUOTES_CACHE_LIFE);
   cacheTag(CACHE_TAGS.criptoya, CACHE_TAGS.criptoyaAll);
 
-  const response = await fetch(getCriptoYaAllUrl(), {
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    throw new Error(`CriptoYa all HTTP ${response.status}`);
-  }
-
-  const payload = (await response.json()) as unknown;
+  const payload = await fetchUpstreamJson(getCriptoYaAllUrl(), "CriptoYa all");
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
     throw new Error("Invalid payload from CriptoYa");
   }
@@ -744,15 +734,7 @@ export async function getDolarApiDolares(): Promise<DolarApiRates> {
   cacheLife(QUOTES_CACHE_LIFE);
   cacheTag(CACHE_TAGS.dolarApi);
 
-  const response = await fetch(getDolarApiUrl(), {
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    throw new Error(`DolarApi HTTP ${response.status}`);
-  }
-
-  const payload = (await response.json()) as unknown;
+  const payload = await fetchUpstreamJson(getDolarApiUrl(), "DolarApi");
   if (!Array.isArray(payload)) {
     throw new Error("Invalid payload from DolarApi");
   }
@@ -765,15 +747,10 @@ export async function getHistoricalIndex(): Promise<HistoricalIndex> {
   cacheLife(HISTORICAL_CACHE_LIFE);
   cacheTag(CACHE_TAGS.bluelyticsEvolution);
 
-  const response = await fetch(getBluelyticsEvolutionUrl(), {
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Bluelytics evolution HTTP ${response.status}`);
-  }
-
-  const payload = (await response.json()) as unknown;
+  const payload = await fetchUpstreamJson(
+    getBluelyticsEvolutionUrl(),
+    "Bluelytics evolution"
+  );
   if (!Array.isArray(payload)) {
     throw new Error("Invalid evolution payload from Bluelytics");
   }
@@ -786,15 +763,10 @@ export async function getArgentinaDatosCriptoHistory(): Promise<DailyQuoteIndex>
   cacheLife(HISTORICAL_CACHE_LIFE);
   cacheTag(CACHE_TAGS.argentinaDatosCripto);
 
-  const response = await fetch(getArgentinaDatosCriptoUrl(), {
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    throw new Error(`ArgentinaDatos cripto HTTP ${response.status}`);
-  }
-
-  const payload = (await response.json()) as unknown;
+  const payload = await fetchUpstreamJson(
+    getArgentinaDatosCriptoUrl(),
+    "ArgentinaDatos cripto"
+  );
   if (!Array.isArray(payload)) {
     throw new Error("Invalid cripto payload from ArgentinaDatos");
   }
@@ -809,15 +781,10 @@ export async function getArgentinaDatosMepHistory(): Promise<DailyQuoteIndex> {
   cacheLife(HISTORICAL_CACHE_LIFE);
   cacheTag(CACHE_TAGS.argentinaDatosBolsa);
 
-  const response = await fetch(getArgentinaDatosBolsaUrl(), {
-    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-  });
-
-  if (!response.ok) {
-    throw new Error(`ArgentinaDatos bolsa HTTP ${response.status}`);
-  }
-
-  const payload = (await response.json()) as unknown;
+  const payload = await fetchUpstreamJson(
+    getArgentinaDatosBolsaUrl(),
+    "ArgentinaDatos bolsa"
+  );
   if (!Array.isArray(payload)) {
     throw new Error("Invalid bolsa payload from ArgentinaDatos");
   }
@@ -825,39 +792,6 @@ export async function getArgentinaDatosMepHistory(): Promise<DailyQuoteIndex> {
   return buildArgentinaDatosIndex(payload as ArgentinaDatosEntry[], {
     weekdaysOnly: true,
   });
-}
-
-function selectCryptoQuote(
-  cryptoExchanges: CryptoExchangeQuote[],
-  exchange: CryptoExchangeId
-): {
-  crypto: BluelyticsQuote;
-  cryptoAvailable: boolean;
-  cryptoUpdatedAt: string | null;
-} {
-  const selected = cryptoExchanges.find((item) => item.exchange === exchange);
-  if (selected && selected.available) {
-    return {
-      crypto: {
-        value_sell: selected.value_sell,
-        value_buy: selected.value_buy,
-      },
-      cryptoAvailable: true,
-      cryptoUpdatedAt: selected.updatedAt ?? null,
-    };
-  }
-
-  const fallbackUpdatedAt = pickLatestTimestamp(
-    cryptoExchanges
-      .filter((item) => item.available)
-      .map((item) => item.updatedAt)
-  );
-
-  return {
-    crypto: { value_sell: 0, value_buy: 0 },
-    cryptoAvailable: false,
-    cryptoUpdatedAt: fallbackUpdatedAt,
-  };
 }
 
 const SPARKLINE_DAYS = 7;
@@ -891,18 +825,14 @@ export function extractSparklinePoints(
 
   const deduped = new Map<string, number>();
   for (const entry of entries) {
-    if (
-      !isValidIsoDate(entry.date) ||
-      !Number.isFinite(entry.value) ||
-      entry.value <= 0
-    ) {
+    if (!isPositiveFiniteNumber(entry.value) || !isValidIsoDate(entry.date)) {
       continue;
     }
     deduped.set(entry.date, entry.value);
   }
 
   return [...deduped.entries()]
-    .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+    .sort(([dateA], [dateB]) => compareIsoDates(dateA, dateB))
     .slice(-limit)
     .map(([date, value]) => ({ date, value }));
 }
@@ -924,22 +854,18 @@ function buildSingleQuoteInsight(params: {
 
   const deduped = new Map<string, number>();
   for (const entry of historicalEntries) {
-    if (
-      !isValidIsoDate(entry.date) ||
-      entry.date > todayArt ||
-      !Number.isFinite(entry.value) ||
-      entry.value <= 0
-    ) {
+    if (!isPositiveFiniteNumber(entry.value) || entry.date > todayArt) {
       continue;
     }
-    if (weekdaysOnly && !isWeekdayUtc(parseUtcDate(entry.date))) {
+    const parsedDate = parseValidIsoDate(entry.date);
+    if (!parsedDate || (weekdaysOnly && !isWeekdayUtc(parsedDate))) {
       continue;
     }
     deduped.set(entry.date, entry.value);
   }
 
   const sortedHistorical: SeriesEntry[] = [...deduped.entries()]
-    .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+    .sort(([dateA], [dateB]) => compareIsoDates(dateA, dateB))
     .map(([date, value]) => ({ date, value }));
 
   const latestHistorical = sortedHistorical.at(-1) ?? null;
@@ -964,11 +890,7 @@ function buildSingleQuoteInsight(params: {
     }
   }
 
-  const hasLiveValue =
-    liveValue !== null &&
-    liveValue !== undefined &&
-    Number.isFinite(liveValue) &&
-    liveValue > 0;
+  const hasLiveValue = isPositiveFiniteNumber(liveValue);
 
   const variation =
     hasLiveValue && previousEntry
@@ -979,7 +901,8 @@ function buildSingleQuoteInsight(params: {
         )
       : null;
 
-  const sparklineSource: SeriesEntry[] = [...sortedHistorical];
+  const sparklineSource: SeriesEntry[] =
+    sortedHistorical.slice(-SPARKLINE_DAYS);
   if (
     hasLiveValue &&
     (!weekdaysOnly || isWeekdayUtc(parseUtcDate(referenceDate)))
@@ -1079,6 +1002,79 @@ function buildSourceTimestamps(
   };
 }
 
+const EMPTY_DOLAR_API_RATES: DolarApiRates = {
+  mep: null,
+  ccl: null,
+  tarjeta: null,
+};
+
+function unwrapSettled<T>(
+  result: PromiseSettledResult<T>,
+  fallback: T,
+  onRejected?: (reason: unknown) => void
+): T {
+  if (result.status === "fulfilled") {
+    return result.value;
+  }
+  onRejected?.(result.reason);
+  return fallback;
+}
+
+function assembleTodayRates(params: {
+  todayLatest: NormalizedLatestQuote;
+  cryptoExchanges: CryptoExchangeQuote[];
+  dolarApiRates: DolarApiRates;
+  historicalIndex: HistoricalIndex;
+  cryptoIndex: DailyQuoteIndex;
+  mepIndex: DailyQuoteIndex;
+  exchange: CryptoExchangeId;
+  todayArt: string;
+}): TodayRates {
+  const {
+    todayLatest,
+    cryptoExchanges,
+    dolarApiRates,
+    historicalIndex,
+    cryptoIndex,
+    mepIndex,
+    exchange,
+    todayArt,
+  } = params;
+
+  const { crypto, cryptoAvailable, cryptoUpdatedAt } = selectCryptoQuote(
+    cryptoExchanges,
+    exchange
+  );
+
+  return {
+    oficial: todayLatest.oficial,
+    blue: todayLatest.blue,
+    crypto,
+    mep: dolarApiRates.mep,
+    ccl: dolarApiRates.ccl,
+    tarjeta: dolarApiRates.tarjeta,
+    cryptoExchanges,
+    exchange,
+    cryptoAvailable,
+    lastUpdate: todayLatest.lastUpdate,
+    sourceTimestamps: buildSourceTimestamps(
+      todayLatest.lastUpdate,
+      cryptoUpdatedAt,
+      dolarApiRates
+    ),
+    insights: buildQuoteInsights({
+      index: historicalIndex,
+      cryptoIndex,
+      mepIndex,
+      todayArt,
+      todayLatest,
+      todayCrypto: cryptoAvailable ? crypto : null,
+      cryptoUpdatedAt,
+      todayMep: dolarApiRates.mep,
+    }),
+  };
+}
+
 export async function getTodayRates(
   rawExchange?: string | null,
   logRoute = "/api/today",
@@ -1113,94 +1109,55 @@ export async function getTodayRates(
     };
   }
 
-  let cryptoExchanges: CryptoExchangeQuote[] =
-    createUnavailableCryptoExchanges();
-
-  if (criptoAllResult.status === "fulfilled") {
-    cryptoExchanges = criptoAllResult.value;
-  } else {
-    logApiError(logRoute, "Failed to fetch CriptoYa quotes", {
-      exchange,
-      error: serializeError(criptoAllResult.reason),
-    });
-  }
-
-  let dolarApiRates: DolarApiRates = { mep: null, ccl: null, tarjeta: null };
-  if (dolarApiResult.status === "fulfilled") {
-    dolarApiRates = dolarApiResult.value;
-  } else {
-    logApiError(logRoute, "Failed to fetch DolarApi quotes", {
-      exchange,
-      error: serializeError(dolarApiResult.reason),
-    });
-  }
-
-  let historicalIndex: HistoricalIndex = {};
-  if (indexResult.status === "fulfilled") {
-    historicalIndex = indexResult.value;
-  } else {
+  const cryptoExchanges = unwrapSettled(
+    criptoAllResult,
+    createUnavailableCryptoExchanges(),
+    (reason) =>
+      logApiError(logRoute, "Failed to fetch CriptoYa quotes", {
+        exchange,
+        error: serializeError(reason),
+      })
+  );
+  const dolarApiRates = unwrapSettled(
+    dolarApiResult,
+    EMPTY_DOLAR_API_RATES,
+    (reason) =>
+      logApiError(logRoute, "Failed to fetch DolarApi quotes", {
+        exchange,
+        error: serializeError(reason),
+      })
+  );
+  const historicalIndex = unwrapSettled(indexResult, {}, (reason) =>
     logApiError(logRoute, "Failed to fetch Bluelytics historical data", {
       exchange,
-      error: serializeError(indexResult.reason),
-    });
-  }
-
-  let cryptoIndex: DailyQuoteIndex = {};
-  if (criptoHistoryResult.status === "fulfilled") {
-    cryptoIndex = criptoHistoryResult.value;
-  } else {
+      error: serializeError(reason),
+    })
+  );
+  const cryptoIndex = unwrapSettled(criptoHistoryResult, {}, (reason) =>
     logApiError(logRoute, "Failed to fetch ArgentinaDatos cripto history", {
       exchange,
-      error: serializeError(criptoHistoryResult.reason),
-    });
-  }
-
-  let mepIndex: DailyQuoteIndex = {};
-  if (mepHistoryResult.status === "fulfilled") {
-    mepIndex = mepHistoryResult.value;
-  } else {
+      error: serializeError(reason),
+    })
+  );
+  const mepIndex = unwrapSettled(mepHistoryResult, {}, (reason) =>
     logApiError(logRoute, "Failed to fetch ArgentinaDatos bolsa history", {
       exchange,
-      error: serializeError(mepHistoryResult.reason),
-    });
-  }
-
-  const { crypto, cryptoAvailable, cryptoUpdatedAt } = selectCryptoQuote(
-    cryptoExchanges,
-    exchange
+      error: serializeError(reason),
+    })
   );
-  const sourceTimestamps = buildSourceTimestamps(
-    bluelyticsResult.value.lastUpdate,
-    cryptoUpdatedAt,
-    dolarApiRates
-  );
-  const insights = buildQuoteInsights({
-    index: historicalIndex,
-    cryptoIndex,
-    mepIndex,
-    todayArt,
-    todayLatest: bluelyticsResult.value,
-    todayCrypto: cryptoAvailable ? crypto : null,
-    cryptoUpdatedAt,
-    todayMep: dolarApiRates.mep,
-  });
 
   return {
     ok: true,
-    data: {
-      oficial: bluelyticsResult.value.oficial,
-      blue: bluelyticsResult.value.blue,
-      crypto,
-      mep: dolarApiRates.mep,
-      ccl: dolarApiRates.ccl,
-      tarjeta: dolarApiRates.tarjeta,
+    data: assembleTodayRates({
+      todayLatest: bluelyticsResult.value,
       cryptoExchanges,
+      dolarApiRates,
+      historicalIndex,
+      cryptoIndex,
+      mepIndex,
       exchange,
-      cryptoAvailable,
-      lastUpdate: bluelyticsResult.value.lastUpdate,
-      sourceTimestamps,
-      insights,
-    },
+      todayArt,
+    }),
   };
 }
 
@@ -1211,15 +1168,11 @@ export async function getHistoricalRates(
   const todayArt = params.todayArt ?? formatArtDate(new Date());
   const startDate = params.startDate;
   const endDate = params.endDate ?? todayArt;
-  const exchange =
-    params.exchange && ALLOWED_EXCHANGES.has(params.exchange)
-      ? params.exchange
-      : undefined;
+  const exchange = parseAllowedExchange(params.exchange) ?? undefined;
   const isEndToday = endDate === todayArt;
   const needsToday = !startDate && isEndToday;
   const includesToday =
-    needsToday ||
-    (Boolean(startDate) && startDate! <= todayArt && endDate >= todayArt);
+    needsToday || Boolean(startDate && startDate <= todayArt && endDate >= todayArt);
 
   const [indexResult, todayResult, criptoResult] = await Promise.allSettled([
     getHistoricalIndex(),
@@ -1251,15 +1204,14 @@ export async function getHistoricalRates(
     };
   }
 
-  let todayCrypto: BluelyticsQuote | null = null;
-  if (criptoResult.status === "fulfilled") {
-    todayCrypto = criptoResult.value;
-  } else if (includesToday && exchange) {
-    logApiError(logRoute, "Failed to fetch CriptoYa quotes", {
-      exchange,
-      error: serializeError(criptoResult.reason),
-    });
-  }
+  const todayCrypto = unwrapSettled(criptoResult, null, (reason) => {
+    if (includesToday && exchange) {
+      logApiError(logRoute, "Failed to fetch CriptoYa quotes", {
+        exchange,
+        error: serializeError(reason),
+      });
+    }
+  });
 
   const rows = buildHistoricalRows({
     index: indexResult.value,
@@ -1283,16 +1235,13 @@ export async function getHistoricalSeries(
   const todayArt = params.todayArt ?? formatArtDate(new Date());
   const startDate = params.startDate;
   const endDate = params.endDate ?? todayArt;
-  const exchange =
-    params.exchange && ALLOWED_EXCHANGES.has(params.exchange)
-      ? params.exchange
-      : undefined;
+  const exchange = parseAllowedExchange(params.exchange) ?? undefined;
   const isEndToday = endDate === todayArt;
   const isTodayWeekday = isWeekdayUtc(parseUtcDate(todayArt));
   const needsToday = !startDate && isEndToday && isTodayWeekday;
   const includesToday =
     (!startDate && isEndToday) ||
-    (Boolean(startDate) && startDate! <= todayArt && endDate >= todayArt);
+    Boolean(startDate && startDate <= todayArt && endDate >= todayArt);
 
   const [
     indexResult,
@@ -1303,11 +1252,15 @@ export async function getHistoricalSeries(
     mepHistoryResult,
   ] = await Promise.allSettled([
     getHistoricalIndex(),
-    includesToday && isTodayWeekday ? getBluelyticsLatest() : Promise.resolve(null),
+    includesToday && isTodayWeekday
+      ? getBluelyticsLatest()
+      : Promise.resolve(null),
     includesToday && exchange
       ? getCriptoYaQuote(exchange)
       : Promise.resolve(null),
-    includesToday && isTodayWeekday ? getDolarApiDolares() : Promise.resolve(null),
+    includesToday && isTodayWeekday
+      ? getDolarApiDolares()
+      : Promise.resolve(null),
     getArgentinaDatosCriptoHistory(),
     getArgentinaDatosMepHistory(),
   ]);
@@ -1334,48 +1287,41 @@ export async function getHistoricalSeries(
     };
   }
 
-  let todayCrypto: BluelyticsQuote | null = null;
-  if (criptoTodayResult.status === "fulfilled") {
-    todayCrypto = criptoTodayResult.value;
-  } else if (includesToday && exchange) {
-    logApiError(logRoute, "Failed to fetch CriptoYa quotes", {
-      exchange,
-      error: serializeError(criptoTodayResult.reason),
-    });
-  }
-
-  let todayMep: QuoteRate | null = null;
-  if (dolarApiResult.status === "fulfilled") {
-    todayMep = dolarApiResult.value?.mep ?? null;
-  } else if (includesToday && isTodayWeekday) {
-    logApiError(logRoute, "Failed to fetch DolarApi quotes for historical series", {
-      startDate: startDate ?? null,
-      endDate,
-      error: serializeError(dolarApiResult.reason),
-    });
-  }
-
-  let cryptoIndex: DailyQuoteIndex = {};
-  if (criptoHistoryResult.status === "fulfilled") {
-    cryptoIndex = criptoHistoryResult.value;
-  } else {
+  const todayCrypto = unwrapSettled(criptoTodayResult, null, (reason) => {
+    if (includesToday && exchange) {
+      logApiError(logRoute, "Failed to fetch CriptoYa quotes", {
+        exchange,
+        error: serializeError(reason),
+      });
+    }
+  });
+  const dolarApiToday = unwrapSettled(dolarApiResult, null, (reason) => {
+    if (includesToday && isTodayWeekday) {
+      logApiError(
+        logRoute,
+        "Failed to fetch DolarApi quotes for historical series",
+        {
+          startDate: startDate ?? null,
+          endDate,
+          error: serializeError(reason),
+        }
+      );
+    }
+  });
+  const cryptoIndex = unwrapSettled(criptoHistoryResult, {}, (reason) =>
     logApiError(logRoute, "Failed to fetch ArgentinaDatos cripto history", {
       startDate: startDate ?? null,
       endDate,
-      error: serializeError(criptoHistoryResult.reason),
-    });
-  }
-
-  let mepIndex: DailyQuoteIndex = {};
-  if (mepHistoryResult.status === "fulfilled") {
-    mepIndex = mepHistoryResult.value;
-  } else {
+      error: serializeError(reason),
+    })
+  );
+  const mepIndex = unwrapSettled(mepHistoryResult, {}, (reason) =>
     logApiError(logRoute, "Failed to fetch ArgentinaDatos bolsa history", {
       startDate: startDate ?? null,
       endDate,
-      error: serializeError(mepHistoryResult.reason),
-    });
-  }
+      error: serializeError(reason),
+    })
+  );
 
   const points = buildHistoricalPoints({
     index: indexResult.value,
@@ -1386,7 +1332,7 @@ export async function getHistoricalSeries(
     todayArt,
     todayLatest: todayResult.status === "fulfilled" ? todayResult.value : null,
     todayCrypto,
-    todayMep,
+    todayMep: dolarApiToday?.mep ?? null,
   });
 
   return {
@@ -1424,52 +1370,37 @@ export async function getInitialDashboardData(
     getArgentinaDatosMepHistory(),
   ]);
 
-  let cryptoExchanges: CryptoExchangeQuote[] =
-    createUnavailableCryptoExchanges();
-
-  if (criptoAllResult.status === "fulfilled") {
-    cryptoExchanges = criptoAllResult.value;
-  } else {
-    logApiError("/", "Failed to fetch initial CriptoYa quotes", {
-      exchange,
-      error: serializeError(criptoAllResult.reason),
-    });
-  }
-
-  let dolarApiRates: DolarApiRates = { mep: null, ccl: null, tarjeta: null };
-  if (dolarApiResult.status === "fulfilled") {
-    dolarApiRates = dolarApiResult.value;
-  } else {
-    logApiError("/", "Failed to fetch initial DolarApi quotes", {
-      exchange,
-      error: serializeError(dolarApiResult.reason),
-    });
-  }
-
-  let cryptoIndex: DailyQuoteIndex = {};
-  if (criptoHistoryResult.status === "fulfilled") {
-    cryptoIndex = criptoHistoryResult.value;
-  } else {
+  const cryptoExchanges = unwrapSettled(
+    criptoAllResult,
+    createUnavailableCryptoExchanges(),
+    (reason) =>
+      logApiError("/", "Failed to fetch initial CriptoYa quotes", {
+        exchange,
+        error: serializeError(reason),
+      })
+  );
+  const dolarApiRates = unwrapSettled(
+    dolarApiResult,
+    EMPTY_DOLAR_API_RATES,
+    (reason) =>
+      logApiError("/", "Failed to fetch initial DolarApi quotes", {
+        exchange,
+        error: serializeError(reason),
+      })
+  );
+  const cryptoIndex = unwrapSettled(criptoHistoryResult, {}, (reason) =>
     logApiError("/", "Failed to fetch initial ArgentinaDatos cripto history", {
       todayArt,
-      error: serializeError(criptoHistoryResult.reason),
-    });
-  }
-
-  let mepIndex: DailyQuoteIndex = {};
-  if (mepHistoryResult.status === "fulfilled") {
-    mepIndex = mepHistoryResult.value;
-  } else {
+      error: serializeError(reason),
+    })
+  );
+  const mepIndex = unwrapSettled(mepHistoryResult, {}, (reason) =>
     logApiError("/", "Failed to fetch initial ArgentinaDatos bolsa history", {
       todayArt,
-      error: serializeError(mepHistoryResult.reason),
-    });
-  }
-
-  const { crypto, cryptoAvailable, cryptoUpdatedAt } = selectCryptoQuote(
-    cryptoExchanges,
-    exchange
+      error: serializeError(reason),
+    })
   );
+
   const todayLatest =
     latestResult.status === "fulfilled" ? latestResult.value : null;
 
@@ -1477,33 +1408,16 @@ export async function getInitialDashboardData(
   if (todayLatest) {
     const historicalIndex =
       indexResult.status === "fulfilled" ? indexResult.value : {};
-    todayRates = {
-      oficial: todayLatest.oficial,
-      blue: todayLatest.blue,
-      crypto,
-      mep: dolarApiRates.mep,
-      ccl: dolarApiRates.ccl,
-      tarjeta: dolarApiRates.tarjeta,
+    todayRates = assembleTodayRates({
+      todayLatest,
       cryptoExchanges,
+      dolarApiRates,
+      historicalIndex,
+      cryptoIndex,
+      mepIndex,
       exchange,
-      cryptoAvailable,
-      lastUpdate: todayLatest.lastUpdate,
-      sourceTimestamps: buildSourceTimestamps(
-        todayLatest.lastUpdate,
-        cryptoUpdatedAt,
-        dolarApiRates
-      ),
-      insights: buildQuoteInsights({
-        index: historicalIndex,
-        cryptoIndex,
-        mepIndex,
-        todayArt,
-        todayLatest,
-        todayCrypto: cryptoAvailable ? crypto : null,
-        cryptoUpdatedAt,
-        todayMep: dolarApiRates.mep,
-      }),
-    };
+      todayArt,
+    });
   } else if (latestResult.status === "rejected") {
     logApiError("/", "Failed to fetch initial Bluelytics latest quotes", {
       exchange,
@@ -1518,6 +1432,10 @@ export async function getInitialDashboardData(
     indexResult.status === "fulfilled" &&
     (!needsTodayForGraph || todayLatest)
   ) {
+    const { crypto, cryptoAvailable } = selectCryptoQuote(
+      cryptoExchanges,
+      exchange
+    );
     graphPoints = buildHistoricalPoints({
       index: indexResult.value,
       cryptoIndex,

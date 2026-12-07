@@ -1,11 +1,5 @@
 import { connection } from "next/server";
-import { TODAY_CACHE_CONTROL } from "@/lib/quotes";
-import {
-  SHARE_CARD_ALT,
-  getShareCardData,
-  renderShareCardFallbackImage,
-  renderShareCardImage,
-} from "@/lib/share-card";
+import { SHARE_CARD_ALT, renderSocialCardResponse } from "@/lib/share-card";
 
 export const alt = SHARE_CARD_ALT;
 export const size = {
@@ -16,15 +10,5 @@ export const contentType = "image/png";
 
 export default async function TwitterImage() {
   await connection();
-
-  const result = await getShareCardData("/twitter-image");
-  if (!result.ok) {
-    return renderShareCardFallbackImage({
-      "Cache-Control": "no-store",
-    });
-  }
-
-  return renderShareCardImage(result.data, {
-    "Cache-Control": TODAY_CACHE_CONTROL,
-  });
+  return renderSocialCardResponse("/twitter-image");
 }
