@@ -30,7 +30,7 @@ import {
   sortCryptoExchangesBySpread,
 } from "@/lib/currency";
 import { DASHBOARD_MAX_WIDTH, SURFACE_COLORS } from "@/lib/layout";
-import { updateQueryParams } from "@/lib/url-state";
+import { updatePreferencesCookie } from "@/lib/preferences";
 import Links from "../links/links";
 import CryptoComparator from "./crypto-comparator";
 import QuotesView, {
@@ -182,9 +182,7 @@ export default function Today({
       });
     }
     setExchange(nextExchange);
-    updateQueryParams({
-      exchange: nextExchange === "binance" ? null : nextExchange,
-    });
+    updatePreferencesCookie({ exchange: nextExchange });
 
     const cachedEntry = rates.cryptoExchanges.find(
       (item) => item.exchange === nextExchange
@@ -232,9 +230,7 @@ export default function Today({
     }
     track("calculator_direction_change", { direction: nextDirection });
     setDirection(nextDirection);
-    updateQueryParams({
-      dir: nextDirection === "usd-to-ars" ? null : nextDirection,
-    });
+    updatePreferencesCookie({ dir: nextDirection });
     if (nextDirection === "ars-to-usd" && amountInput === "1") {
       setAmountInput("1000");
     } else if (nextDirection === "usd-to-ars" && amountInput === "1000") {

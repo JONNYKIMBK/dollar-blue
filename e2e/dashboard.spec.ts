@@ -1,5 +1,11 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+async function expectCleanRootUrl(page: Page) {
+  const currentUrl = new URL(page.url());
+  expect(currentUrl.pathname).toBe("/");
+  expect(currentUrl.search).toBe("");
+}
 
 test.describe("Dólar Blue dashboard", () => {
   test("renders initial quotes for all 6 dollar types and 5-exchange comparator", async ({
@@ -39,9 +45,15 @@ test.describe("Dólar Blue dashboard", () => {
     await expect(quotesRegion).toContainText("1.280,00");
     await expect(quotesRegion).toContainText("1.365,00");
 
-    await expect(page.locator("header")).toContainText("Oficial/Blue (hábil): 06/03 18:00");
-    await expect(page.locator("header")).toContainText("Cripto (24/7): 08/03 17:00");
-    await expect(page.locator("header")).toContainText("MEP/CCL: 06/03 17:30");
+    await expect(page.locator("header")).toContainText(
+      "Oficial/Blue (hábil): 06/03 18:00"
+    );
+    await expect(page.locator("header")).toContainText(
+      "Cripto (24/7): 08/03 17:00"
+    );
+    await expect(page.locator("header")).toContainText(
+      "MEP/CCL: 06/03 17:30"
+    );
 
     const cryptoCard = quotesRegion.locator('article[aria-label="Dólar Cripto"]');
     await expect(cryptoCard).toContainText("24/7");
@@ -86,7 +98,7 @@ test.describe("Dólar Blue dashboard", () => {
       .getByRole("button", { name: "Lemon", exact: true })
       .click();
 
-    await expect(page).toHaveURL(/[?&]exchange=lemoncash/);
+    await expectCleanRootUrl(page);
     await expect(quotesRegion).toContainText("1.235,00");
     await expect(cryptoCard).toContainText("08/03 17:05");
     await expect(quotesRegion.getByTestId("variation-crypto")).not.toHaveText(
@@ -96,7 +108,7 @@ test.describe("Dólar Blue dashboard", () => {
     const beloRow = comparatorTable.locator("tbody tr", { hasText: "Belo" });
     await beloRow.locator("td").last().click();
 
-    await expect(page).toHaveURL(/[?&]exchange=belo/);
+    await expectCleanRootUrl(page);
     await expect(quotesRegion).toContainText("1.220,00");
   });
 
@@ -125,7 +137,7 @@ test.describe("Dólar Blue dashboard", () => {
     await expect(quotesRegion).toContainText("1.220,00");
 
     await page.getByRole("button", { name: "ARS → USD" }).click();
-    await expect(page).toHaveURL(/[?&]dir=ars-to-usd/);
+    await expectCleanRootUrl(page);
     await expect(amountInput).toHaveValue("1000");
 
     const arsRegion = page.getByRole("region", {
@@ -135,10 +147,10 @@ test.describe("Dólar Blue dashboard", () => {
     await expect(arsRegion).toContainText("US$\u00A01,00");
 
     await page.getByRole("button", { name: "USD → ARS" }).click();
-    await expect(page).not.toHaveURL(/[?&]dir=/);
+    await expectCleanRootUrl(page);
   });
 
-  test("updates Recharts presets, series, and syncs URL query params", async ({
+  test("updates Recharts presets, series, and quotes while keeping URL clean", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -152,31 +164,21 @@ test.describe("Dólar Blue dashboard", () => {
       chartRegion.locator('svg.recharts-surface[role="application"]')
     ).toBeVisible();
 
-    const presets = [
-      { label: "7D", param: "7d" },
-      { label: "30D", param: "30d" },
-      { label: "90D", param: "90d" },
-      { label: "1A", param: "1y" },
-      { label: "Todo", param: "all" },
-    ];
+    const presets = ["7D", "30D", "90D", "1A", "Todo"];
 
-    for (const preset of presets) {
+    for (const label of presets) {
       const responsePromise = page.waitForResponse(
         (res) =>
           res.url().includes("/api/graph") && res.request().method() === "GET"
       );
-      await page
-        .getByRole("button", { name: preset.label, exact: true })
-        .click();
+      await page.getByRole("button", { name: label, exact: true }).click();
       const response = await responsePromise;
       expect(response.status()).toBe(200);
-      await expect(page).toHaveURL(
-        new RegExp(`[?&]range=${preset.param}(?:&|$)`)
-      );
+      await expectCleanRootUrl(page);
     }
 
     await page.getByRole("button", { name: "Compra", exact: true }).click();
-    await expect(page).toHaveURL(/[?&]series=buy(?:&|$)/);
+    await expectCleanRootUrl(page);
     await expect(
       page.getByRole("img", {
         name: "Gráfico histórico de cotización de compra del dólar oficial y blue",
@@ -184,7 +186,7 @@ test.describe("Dólar Blue dashboard", () => {
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Brecha %", exact: true }).click();
-    await expect(page).toHaveURL(/[?&]series=brecha(?:&|$)/);
+    await expectCleanRootUrl(page);
     await expect(
       page.getByRole("group", { name: "Cotizaciones visibles en el gráfico" })
     ).toHaveCount(0);
@@ -198,33 +200,136 @@ test.describe("Dólar Blue dashboard", () => {
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Venta", exact: true }).click();
-    await expect(page).not.toHaveURL(/[?&]series=/);
+    await expectCleanRootUrl(page);
     await expect(
       page.getByRole("group", { name: "Cotizaciones visibles en el gráfico" })
     ).toBeVisible();
 
     await page.getByRole("button", { name: "Cripto", exact: true }).click();
-    await expect(page).toHaveURL(/[?&]quotes=oficial(?:%2C|,)blue(?:%2C|,)crypto(?:&|$)/);
+    await expectCleanRootUrl(page);
     await expect(
       page.getByRole("img", {
         name: "Gráfico histórico de cotización de venta del dólar oficial, blue y cripto",
       })
     ).toBeVisible();
-    await expect(
-      page.locator(".recharts-legend-wrapper")
-    ).toContainText("Cripto venta");
+    await expect(page.locator(".recharts-legend-wrapper")).toContainText(
+      "Cripto venta"
+    );
 
     await page.getByRole("button", { name: "MEP", exact: true }).click();
-    await expect(page).toHaveURL(
-      /[?&]quotes=oficial(?:%2C|,)blue(?:%2C|,)crypto(?:%2C|,)mep(?:&|$)/
+    await expectCleanRootUrl(page);
+    await expect(page.locator(".recharts-legend-wrapper")).toContainText(
+      "MEP venta"
     );
-    await expect(
-      page.locator(".recharts-legend-wrapper")
-    ).toContainText("MEP venta");
 
     await page.getByRole("button", { name: "Cripto", exact: true }).click();
     await page.getByRole("button", { name: "MEP", exact: true }).click();
-    await expect(page).not.toHaveURL(/[?&]quotes=/);
+    await expectCleanRootUrl(page);
+  });
+
+  test("persists preferences via cookie across SSR reload without query params or double fetch", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/");
+
+    const comparatorTable = page.getByRole("table", {
+      name: "Comparador de exchanges cripto USDT a ARS",
+    });
+    await comparatorTable
+      .getByRole("button", { name: "Lemon", exact: true })
+      .click();
+
+    await page.getByRole("button", { name: "ARS → USD" }).click();
+
+    const presetResponse = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/graph") && res.request().method() === "GET"
+    );
+    await page.getByRole("button", { name: "30D", exact: true }).click();
+    expect((await presetResponse).status()).toBe(200);
+
+    await page.getByRole("button", { name: "Compra", exact: true }).click();
+    await page.getByRole("button", { name: "Cripto", exact: true }).click();
+    await page.getByRole("button", { name: "MEP", exact: true }).click();
+
+    await expectCleanRootUrl(page);
+
+    const cookies = await page.context().cookies();
+    const prefsCookie = cookies.find(
+      (cookie) => cookie.name === "dollar_blue_prefs"
+    );
+    expect(prefsCookie).toBeDefined();
+    expect(prefsCookie?.sameSite).toBe("Lax");
+    expect(prefsCookie?.path).toBe("/");
+
+    const decodedPrefs = JSON.parse(
+      decodeURIComponent(prefsCookie!.value)
+    ) as Record<string, unknown>;
+    expect(decodedPrefs).toEqual({
+      exchange: "lemoncash",
+      dir: "ars-to-usd",
+      range: "30d",
+      series: "buy",
+      quotes: ["oficial", "blue", "crypto", "mep"],
+    });
+    expect("start" in decodedPrefs).toBe(false);
+    expect("end" in decodedPrefs).toBe(false);
+
+    const clientApiRequests: string[] = [];
+    page.on("request", (req) => {
+      const url = req.url();
+      if (url.includes("/api/today") || url.includes("/api/graph")) {
+        clientApiRequests.push(url);
+      }
+    });
+
+    await page.reload();
+    await expectCleanRootUrl(page);
+
+    const arsRegion = page.getByRole("region", {
+      name: "Conversión de pesos argentinos a dólares",
+    });
+    await expect(arsRegion).toBeVisible();
+    await expect(page.locator("#conversion-amount")).toHaveValue("1000");
+
+    const cryptoCard = arsRegion.locator('article[aria-label="Dólar Cripto"]');
+    await expect(cryptoCard).toContainText("Lemon");
+    await expect(cryptoCard).toContainText("08/03 17:05");
+
+    await expect(
+      page.getByRole("button", { name: "30D", exact: true })
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByRole("button", { name: "Compra", exact: true })
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByRole("img", {
+        name: "Gráfico histórico de cotización de compra del dólar oficial, blue, cripto y mep",
+      })
+    ).toBeVisible();
+    await expect(page.locator("#start-date")).not.toHaveValue("");
+    await expect(page.locator("#end-date")).not.toHaveValue("");
+
+    expect(clientApiRequests).toEqual([]);
+
+    const manualDateResponse = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/graph") && res.request().method() === "GET"
+    );
+    await page.locator("#start-date").fill("2026-03-01");
+    expect((await manualDateResponse).status()).toBe(200);
+    await expectCleanRootUrl(page);
+
+    await page.reload();
+    await expectCleanRootUrl(page);
+    await expect(page.locator("#start-date")).toHaveValue("");
+    await expect(
+      page.getByRole("button", { name: "30D", exact: true })
+    ).toHaveAttribute("aria-pressed", "false");
+    await expect(
+      page.getByRole("button", { name: "Compra", exact: true })
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
   test("preserves compact mobile layout without horizontal overflow and passes axe audit", async ({
