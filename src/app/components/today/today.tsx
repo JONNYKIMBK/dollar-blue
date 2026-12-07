@@ -32,6 +32,7 @@ import {
 import { DASHBOARD_MAX_WIDTH, SURFACE_COLORS } from "@/lib/layout";
 import { updatePreferencesCookie } from "@/lib/preferences";
 import Links from "../links/links";
+import ShareButton from "../share-button/share-button";
 import CryptoComparator from "./crypto-comparator";
 import QuotesView, {
   type QuoteVariationDisplay,
@@ -710,7 +711,18 @@ export default function Today({
           ) : null}
         </Box>
 
-        <Links />
+        <Box
+          sx={{
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "10px",
+            flexShrink: 0,
+          }}
+        >
+          <ShareButton />
+          <Links />
+        </Box>
       </Box>
 
       <Box
