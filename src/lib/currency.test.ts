@@ -1,16 +1,26 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  GRAPH_QUOTE_OPTIONS,
+  QUOTE_COLORS,
+  QUOTE_DEFINITIONS,
   calculateBrechaPercent,
   calculateCryptoSpreadPercent,
   calculateDailyVariation,
+  compareIsoDates,
   computePresetDateRange,
   convertAmount,
   findBestCryptoExchanges,
   formatArtDate,
+  formatDecimalAr,
+  formatFullIsoDate,
+  formatIntegerAr,
   formatLastUpdateArt,
+  formatPercentAr,
+  formatShortIsoDate,
   formatShortUpdateArt,
   formatUtcDate,
   isDefaultGraphQuotes,
+  isPositiveFiniteNumber,
   isValidIsoDate,
   isValidUsdAmountInput,
   isWeekdayUtc,
@@ -18,14 +28,17 @@ import {
   mapGraphTableToPoints,
   normalizeEpochTimestamp,
   normalizeIsoTimestamp,
+  parseAllowedExchange,
   parseUsdAmountInput,
   parseUtcDate,
+  parseValidIsoDate,
   pickLatestTimestamp,
   resolveConversionDirection,
   resolveExchange,
   resolveGraphQuotes,
   resolveGraphRangePreset,
   resolveGraphSeries,
+  selectCryptoQuote,
   serializeError,
   sortCryptoExchangesBySpread,
 } from "@/lib/currency";
@@ -512,6 +525,86 @@ describe("currency helpers", () => {
       expect(parsed.message).toBe("Upstream failure");
       expect(parsed.exchange).toBe("binance");
       expect(typeof parsed.timestamp).toBe("string");
+    });
+  });
+
+  describe("shared formatters, validators, and quote selection helpers", () => {
+    it("formats Argentine decimal, integer, and percentage values consistently", () => {
+      expect(formatDecimalAr(1250.5)).toBe("1.250,50");
+      expect(formatIntegerAr(1250.6)).toBe("1.251");
+      expect(formatPercentAr(12.34)).toBe("12,3%");
+      expect(formatPercentAr(1.234, 2)).toBe("1,23%");
+    });
+
+    it("formats and compares ISO dates safely", () => {
+      expect(formatShortIsoDate("2026-03-09")).toBe("09/03");
+      expect(formatShortIsoDate("invalid")).toBe("invalid");
+      expect(formatFullIsoDate("2026-03-09")).toBe("09/03/2026");
+      expect(formatFullIsoDate("invalid")).toBe("invalid");
+
+      expect(compareIsoDates("2026-03-08", "2026-03-09")).toBe(-1);
+      expect(compareIsoDates("2026-03-09", "2026-03-09")).toBe(0);
+      expect(compareIsoDates("2026-03-10", "2026-03-09")).toBe(1);
+
+      const parsed = parseValidIsoDate("2026-03-09");
+      expect(parsed?.toISOString()).toBe("2026-03-09T00:00:00.000Z");
+      expect(parseValidIsoDate("2026-02-30")).toBeNull();
+      expect(parseValidIsoDate("bad")).toBeNull();
+    });
+
+    it("validates positive finite numbers and optional exchange identifiers", () => {
+      expect(isPositiveFiniteNumber(1200.5)).toBe(true);
+      expect(isPositiveFiniteNumber(0)).toBe(false);
+      expect(isPositiveFiniteNumber(-5)).toBe(false);
+      expect(isPositiveFiniteNumber(Number.NaN)).toBe(false);
+      expect(isPositiveFiniteNumber("1200")).toBe(false);
+
+      expect(parseAllowedExchange("belo")).toBe("belo");
+      expect(parseAllowedExchange("unknown")).toBeNull();
+      expect(parseAllowedExchange(null)).toBeNull();
+    });
+
+    it("selects available crypto exchange or falls back to latest available timestamp", () => {
+      const exchanges = [
+        {
+          exchange: "binance" as const,
+          label: "Binance",
+          value_sell: 1210,
+          value_buy: 1190,
+          available: true,
+          updatedAt: "2026-03-10T18:00:00.000Z",
+        },
+        {
+          exchange: "belo" as const,
+          label: "Belo",
+          value_sell: 0,
+          value_buy: 0,
+          available: false,
+          updatedAt: null,
+        },
+      ];
+
+      expect(selectCryptoQuote(exchanges, "binance")).toEqual({
+        crypto: { value_sell: 1210, value_buy: 1190 },
+        cryptoAvailable: true,
+        cryptoUpdatedAt: "2026-03-10T18:00:00.000Z",
+      });
+
+      expect(selectCryptoQuote(exchanges, "belo")).toEqual({
+        crypto: { value_sell: 0, value_buy: 0 },
+        cryptoAvailable: false,
+        cryptoUpdatedAt: "2026-03-10T18:00:00.000Z",
+      });
+    });
+
+    it("keeps shared quote color tokens synchronized across quote definitions and graph options", () => {
+      for (const option of GRAPH_QUOTE_OPTIONS) {
+        expect(option.color).toBe(QUOTE_COLORS[option.id]);
+      }
+      expect(QUOTE_DEFINITIONS).toHaveLength(6);
+      for (const def of QUOTE_DEFINITIONS) {
+        expect(def.color).toBe(QUOTE_COLORS[def.id]);
+      }
     });
   });
 });

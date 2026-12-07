@@ -1,4 +1,5 @@
 import { type CryptoExchangeId, formatArtDate } from "@/lib/currency";
+import { SITE_URL } from "@/lib/site";
 
 export type ShareCardMethod = "web_share" | "clipboard" | "download";
 
@@ -93,9 +94,7 @@ export async function shareQuoteCard(
     deps.urlImpl ?? (typeof URL !== "undefined" ? URL : undefined);
   const shareUrl =
     deps.shareUrl ??
-    (typeof window !== "undefined"
-      ? window.location.origin
-      : "https://dollar-blue.vercel.app");
+    (typeof window !== "undefined" ? window.location.origin : SITE_URL);
   const now = deps.now ?? (() => new Date());
   const scheduleRevoke =
     deps.scheduleRevoke ??
@@ -173,9 +172,7 @@ export async function shareQuoteCard(
       const item = new ClipboardItemCtor({ "image/png": pngBlob });
       await navigatorImpl.clipboard.write([item]);
       return { ok: true, method: "clipboard" };
-    } catch {
-      void 0;
-    }
+    } catch {}
   }
 
   if (
