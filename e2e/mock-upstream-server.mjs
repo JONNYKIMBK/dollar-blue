@@ -53,8 +53,8 @@ function buildEvolutionFixture() {
         {
           date: iso,
           source: "Oficial",
-          value_sell: 900 + offset,
-          value_buy: 860 + offset,
+          value_sell: 870 + offset,
+          value_buy: 830 + offset,
         },
         {
           date: iso,

@@ -47,6 +47,21 @@ test.describe("Dólar Blue dashboard", () => {
     await expect(cryptoCard).toContainText("24/7");
     await expect(cryptoCard).toContainText("08/03 17:00");
 
+    for (const id of ["oficial", "blue", "crypto", "mep"]) {
+      await expect(quotesRegion.getByTestId(`variation-${id}`)).toBeVisible();
+      await expect(quotesRegion.getByTestId(`sparkline-${id}`)).toBeVisible();
+    }
+    for (const id of ["ccl", "tarjeta"]) {
+      await expect(quotesRegion.getByTestId(`variation-${id}`)).toHaveCount(0);
+      await expect(quotesRegion.getByTestId(`sparkline-${id}`)).toHaveCount(0);
+    }
+    await expect(quotesRegion.getByTestId("variation-oficial")).toContainText("+");
+    await expect(quotesRegion.getByTestId("variation-blue")).toContainText("-");
+
+    const initialCryptoVariation = await quotesRegion
+      .getByTestId("variation-crypto")
+      .textContent();
+
     const comparatorTable = page.getByRole("table", {
       name: "Comparador de exchanges cripto USDT a ARS",
     });
@@ -74,6 +89,9 @@ test.describe("Dólar Blue dashboard", () => {
     await expect(page).toHaveURL(/[?&]exchange=lemoncash/);
     await expect(quotesRegion).toContainText("1.235,00");
     await expect(cryptoCard).toContainText("08/03 17:05");
+    await expect(quotesRegion.getByTestId("variation-crypto")).not.toHaveText(
+      initialCryptoVariation ?? ""
+    );
 
     const beloRow = comparatorTable.locator("tbody tr", { hasText: "Belo" });
     await beloRow.locator("td").last().click();
@@ -221,6 +239,18 @@ test.describe("Dólar Blue dashboard", () => {
     await expect(mobileTable).toBeVisible();
     await expect(mobileTable).toContainText("1.220,00");
     await expect(mobileTable).toContainText("24/7 · 08/03 17:00");
+
+    for (const id of ["oficial", "blue", "crypto", "mep"]) {
+      await expect(
+        mobileTable.getByTestId(`mobile-variation-${id}`)
+      ).toBeVisible();
+      await expect(page.getByTestId(`sparkline-${id}`)).toBeHidden();
+    }
+    for (const id of ["ccl", "tarjeta"]) {
+      await expect(
+        mobileTable.getByTestId(`mobile-variation-${id}`)
+      ).toHaveCount(0);
+    }
 
     const hasHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth
