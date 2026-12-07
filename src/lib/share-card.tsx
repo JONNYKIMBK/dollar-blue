@@ -1,4 +1,5 @@
 import { ImageResponse } from "next/og";
+import type { ReactElement } from "react";
 import {
   ALLOWED_EXCHANGES,
   type BluelyticsQuote,
@@ -16,6 +17,7 @@ import {
   sortCryptoExchangesBySpread,
 } from "@/lib/currency";
 import { SURFACE_COLORS } from "@/lib/layout";
+import { AUTHOR_ATTRIBUTION, SITE_BRAND } from "@/lib/site";
 import {
   type NormalizedLatestQuote,
   type ServiceResult,
@@ -28,7 +30,8 @@ export const SHARE_CARD_WIDTH = 1200;
 export const SHARE_CARD_HEIGHT = 630;
 export const SHARE_CARD_ALT =
   "Cotizaciones del dólar en Argentina: Oficial, Blue, Cripto, MEP, CCL y Tarjeta";
-export const SHARE_CARD_BRAND = "dollar-blue.vercel.app";
+export const SHARE_CARD_BRAND = SITE_BRAND;
+export const SHARE_CARD_AUTHOR = AUTHOR_ATTRIBUTION;
 
 const QUOTE_COLORS = {
   oficial: "#4ade80",
@@ -421,120 +424,123 @@ function QuoteCardTile({ item }: { item: ShareCardQuoteItem }) {
   );
 }
 
-export function renderShareCardImage(
-  data: ShareCardData,
-  headers?: HeadersInit
-): ImageResponse {
+export function buildShareCardElement(data: ShareCardData): ReactElement {
   const topRow = data.quotes.slice(0, 3);
   const bottomRow = data.quotes.slice(3, 6);
 
-  return new ImageResponse(
-    (
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        width: "100%",
+        height: "100%",
+        background:
+          "linear-gradient(135deg, #14161a 0%, #1b1e25 55%, #14161a 100%)",
+        color: "#ffffff",
+        padding: "40px 48px",
+        fontFamily: "sans-serif",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+        }}
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <span
+            style={{
+              fontSize: 36,
+              fontWeight: 700,
+              letterSpacing: "-0.025em",
+              color: "#ffffff",
+            }}
+          >
+            Cotización del dólar
+          </span>
+          <span
+            style={{
+              fontSize: 17,
+              color: "#9aa4b2",
+            }}
+          >
+            Argentina · Referencia en pesos (ARS)
+          </span>
+        </div>
+
+        {data.brechaLabel ? (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              backgroundColor: "rgba(110, 168, 254, 0.14)",
+              border: "1px solid rgba(110, 168, 254, 0.35)",
+              borderRadius: 12,
+              padding: "10px 18px",
+            }}
+          >
+            <span style={{ fontSize: 16, color: "#c8ced8" }}>
+              Brecha Blue/Oficial
+            </span>
+            <span
+              style={{
+                fontSize: 20,
+                fontWeight: 700,
+                color: "#ffffff",
+              }}
+            >
+              {data.brechaLabel}
+            </span>
+          </div>
+        ) : null}
+      </div>
+
       <div
         style={{
           display: "flex",
           flexDirection: "column",
-          justifyContent: "space-between",
-          width: "100%",
-          height: "100%",
-          background:
-            "linear-gradient(135deg, #14161a 0%, #1b1e25 55%, #14161a 100%)",
-          color: "#ffffff",
-          padding: "40px 48px",
-          fontFamily: "sans-serif",
+          gap: 18,
+          marginTop: 22,
+          marginBottom: 22,
         }}
       >
+        <div style={{ display: "flex", flexDirection: "row", gap: 18 }}>
+          {topRow.map((item) => (
+            <QuoteCardTile key={item.id} item={item} />
+          ))}
+        </div>
+        <div style={{ display: "flex", flexDirection: "row", gap: 18 }}>
+          {bottomRow.map((item) => (
+            <QuoteCardTile key={item.id} item={item} />
+          ))}
+        </div>
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          borderTop: "1px solid rgba(255, 255, 255, 0.1)",
+          paddingTop: 16,
+        }}
+      >
+        <span style={{ fontSize: 16, color: "#9aa4b2" }}>
+          {data.updatedAtLabel
+            ? `Actualizado: ${data.updatedAtLabel}`
+            : "Cotizaciones actualizadas · ART"}
+        </span>
         <div
           style={{
             display: "flex",
             alignItems: "center",
-            justifyContent: "space-between",
+            gap: 10,
           }}
         >
-          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            <span
-              style={{
-                fontSize: 36,
-                fontWeight: 700,
-                letterSpacing: "-0.025em",
-                color: "#ffffff",
-              }}
-            >
-              Cotización del dólar
-            </span>
-            <span
-              style={{
-                fontSize: 17,
-                color: "#9aa4b2",
-              }}
-            >
-              Argentina · Referencia en pesos (ARS)
-            </span>
-          </div>
-
-          {data.brechaLabel ? (
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 10,
-                backgroundColor: "rgba(110, 168, 254, 0.14)",
-                border: "1px solid rgba(110, 168, 254, 0.35)",
-                borderRadius: 12,
-                padding: "10px 18px",
-              }}
-            >
-              <span style={{ fontSize: 16, color: "#c8ced8" }}>
-                Brecha Blue/Oficial
-              </span>
-              <span
-                style={{
-                  fontSize: 20,
-                  fontWeight: 700,
-                  color: "#ffffff",
-                }}
-              >
-                {data.brechaLabel}
-              </span>
-            </div>
-          ) : null}
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            gap: 18,
-            marginTop: 22,
-            marginBottom: 22,
-          }}
-        >
-          <div style={{ display: "flex", flexDirection: "row", gap: 18 }}>
-            {topRow.map((item) => (
-              <QuoteCardTile key={item.id} item={item} />
-            ))}
-          </div>
-          <div style={{ display: "flex", flexDirection: "row", gap: 18 }}>
-            {bottomRow.map((item) => (
-              <QuoteCardTile key={item.id} item={item} />
-            ))}
-          </div>
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            borderTop: "1px solid rgba(255, 255, 255, 0.1)",
-            paddingTop: 16,
-          }}
-        >
-          <span style={{ fontSize: 16, color: "#9aa4b2" }}>
-            {data.updatedAtLabel
-              ? `Actualizado: ${data.updatedAtLabel}`
-              : "Cotizaciones actualizadas · ART"}
-          </span>
           <span
             style={{
               fontSize: 18,
@@ -545,134 +551,161 @@ export function renderShareCardImage(
           >
             {SHARE_CARD_BRAND}
           </span>
+          <span style={{ fontSize: 16, color: "#64748b" }}>·</span>
+          <span
+            style={{
+              fontSize: 16,
+              fontWeight: 500,
+              color: "#9aa4b2",
+            }}
+          >
+            {SHARE_CARD_AUTHOR}
+          </span>
         </div>
       </div>
-    ),
-    {
-      width: SHARE_CARD_WIDTH,
-      height: SHARE_CARD_HEIGHT,
-      headers,
-    }
+    </div>
+  );
+}
+
+export function renderShareCardImage(
+  data: ShareCardData,
+  headers?: HeadersInit
+): ImageResponse {
+  return new ImageResponse(buildShareCardElement(data), {
+    width: SHARE_CARD_WIDTH,
+    height: SHARE_CARD_HEIGHT,
+    headers,
+  });
+}
+
+export function buildShareCardFallbackElement(): ReactElement {
+  return (
+    <div
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "space-between",
+        width: "100%",
+        height: "100%",
+        background:
+          "linear-gradient(135deg, #14161a 0%, #1b1e25 55%, #14161a 100%)",
+        color: "#ffffff",
+        padding: "56px 64px",
+        fontFamily: "sans-serif",
+      }}
+    >
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 12,
+        }}
+      >
+        <div
+          style={{
+            width: 14,
+            height: 14,
+            borderRadius: 9999,
+            backgroundColor: QUOTE_COLORS.blue,
+          }}
+        />
+        <span
+          style={{
+            fontSize: 22,
+            fontWeight: 700,
+            color: "#6ea8fe",
+          }}
+        >
+          {SHARE_CARD_BRAND}
+        </span>
+        <span style={{ fontSize: 18, color: "#64748b" }}>·</span>
+        <span
+          style={{
+            fontSize: 18,
+            fontWeight: 500,
+            color: "#9aa4b2",
+          }}
+        >
+          {SHARE_CARD_AUTHOR}
+        </span>
+      </div>
+
+      <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <span
+          style={{
+            fontSize: 56,
+            fontWeight: 700,
+            letterSpacing: "-0.03em",
+            color: "#ffffff",
+          }}
+        >
+          Cotización del dólar
+        </span>
+        <span
+          style={{
+            fontSize: 26,
+            color: "#c8ced8",
+            lineHeight: 1.4,
+          }}
+        >
+          Oficial, Blue, Cripto, MEP, CCL y Tarjeta en Argentina con histórico y
+          comparador de exchanges.
+        </span>
+      </div>
+
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 14,
+        }}
+      >
+        {(
+          [
+            ["Oficial", QUOTE_COLORS.oficial],
+            ["Blue", QUOTE_COLORS.blue],
+            ["Cripto", QUOTE_COLORS.crypto],
+            ["MEP", QUOTE_COLORS.mep],
+            ["CCL", QUOTE_COLORS.ccl],
+            ["Tarjeta", QUOTE_COLORS.tarjeta],
+          ] as const
+        ).map(([label, color]) => (
+          <div
+            key={label}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              backgroundColor: SURFACE_COLORS.cardBg,
+              border: "1px solid rgba(255, 255, 255, 0.1)",
+              borderRadius: 9999,
+              padding: "8px 16px",
+              fontSize: 16,
+              color: "#e5e7eb",
+            }}
+          >
+            <div
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: 9999,
+                backgroundColor: color,
+              }}
+            />
+            <span>{label}</span>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 
 export function renderShareCardFallbackImage(
   headers?: HeadersInit
 ): ImageResponse {
-  return new ImageResponse(
-    (
-      <div
-        style={{
-          display: "flex",
-          flexDirection: "column",
-          justifyContent: "space-between",
-          width: "100%",
-          height: "100%",
-          background:
-            "linear-gradient(135deg, #14161a 0%, #1b1e25 55%, #14161a 100%)",
-          color: "#ffffff",
-          padding: "56px 64px",
-          fontFamily: "sans-serif",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-          }}
-        >
-          <div
-            style={{
-              width: 14,
-              height: 14,
-              borderRadius: 9999,
-              backgroundColor: QUOTE_COLORS.blue,
-            }}
-          />
-          <span
-            style={{
-              fontSize: 22,
-              fontWeight: 700,
-              color: "#6ea8fe",
-            }}
-          >
-            {SHARE_CARD_BRAND}
-          </span>
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          <span
-            style={{
-              fontSize: 56,
-              fontWeight: 700,
-              letterSpacing: "-0.03em",
-              color: "#ffffff",
-            }}
-          >
-            Cotización del dólar
-          </span>
-          <span
-            style={{
-              fontSize: 26,
-              color: "#c8ced8",
-              lineHeight: 1.4,
-            }}
-          >
-            Oficial, Blue, Cripto, MEP, CCL y Tarjeta en Argentina con
-            histórico y comparador de exchanges.
-          </span>
-        </div>
-
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 14,
-          }}
-        >
-          {(
-            [
-              ["Oficial", QUOTE_COLORS.oficial],
-              ["Blue", QUOTE_COLORS.blue],
-              ["Cripto", QUOTE_COLORS.crypto],
-              ["MEP", QUOTE_COLORS.mep],
-              ["CCL", QUOTE_COLORS.ccl],
-              ["Tarjeta", QUOTE_COLORS.tarjeta],
-            ] as const
-          ).map(([label, color]) => (
-            <div
-              key={label}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                backgroundColor: SURFACE_COLORS.cardBg,
-                border: "1px solid rgba(255, 255, 255, 0.1)",
-                borderRadius: 9999,
-                padding: "8px 16px",
-                fontSize: 16,
-                color: "#e5e7eb",
-              }}
-            >
-              <div
-                style={{
-                  width: 8,
-                  height: 8,
-                  borderRadius: 9999,
-                  backgroundColor: color,
-                }}
-              />
-              <span>{label}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-    ),
-    {
-      width: SHARE_CARD_WIDTH,
-      height: SHARE_CARD_HEIGHT,
-      headers,
-    }
-  );
+  return new ImageResponse(buildShareCardFallbackElement(), {
+    width: SHARE_CARD_WIDTH,
+    height: SHARE_CARD_HEIGHT,
+    headers,
+  });
 }

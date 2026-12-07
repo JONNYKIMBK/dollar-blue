@@ -8,6 +8,7 @@ import {
 } from "@/lib/preferences";
 import { getInitialDashboardData } from "@/lib/quotes";
 import DashboardSkeleton from "./components/dashboard-skeleton";
+import Footer from "./components/footer/footer";
 import Graph from "./components/graph/graph";
 import Today from "./components/today/today";
 
@@ -60,10 +61,13 @@ async function DashboardContent() {
 
 export default function Home() {
   return (
-    <main>
-      <Suspense fallback={<DashboardSkeleton />}>
-        <DashboardContent />
-      </Suspense>
-    </main>
+    <>
+      <main>
+        <Suspense fallback={<DashboardSkeleton />}>
+          <DashboardContent />
+        </Suspense>
+      </main>
+      <Footer />
+    </>
   );
 }

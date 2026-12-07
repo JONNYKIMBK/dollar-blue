@@ -1,6 +1,16 @@
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createUnavailableCryptoExchanges } from "@/lib/currency";
-import { buildShareCardData, getShareCardData } from "@/lib/share-card";
+import {
+  SHARE_CARD_AUTHOR,
+  SHARE_CARD_BRAND,
+  buildShareCardData,
+  buildShareCardElement,
+  buildShareCardFallbackElement,
+  getShareCardData,
+  renderShareCardFallbackImage,
+  renderShareCardImage,
+} from "@/lib/share-card";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -291,5 +301,53 @@ describe("getShareCardData", () => {
 
     expect(result.ok).toBe(false);
     expect(console.error).toHaveBeenCalled();
+  });
+});
+
+describe("share card template and PNG rendering", () => {
+  it("includes brand and author signature in both primary and fallback share card templates", () => {
+    const data = buildShareCardData({
+      latest: {
+        oficial: { value_sell: 1050, value_buy: 1010 },
+        blue: { value_sell: 1220, value_buy: 1200 },
+        lastUpdate: "2026-03-10T15:00:00-03:00",
+      },
+      cryptoExchanges: createUnavailableCryptoExchanges(),
+      dolarApiRates: { mep: null, ccl: null, tarjeta: null },
+    });
+
+    const primaryHtml = renderToStaticMarkup(buildShareCardElement(data));
+    expect(primaryHtml).toContain(SHARE_CARD_BRAND);
+    expect(primaryHtml).toContain(SHARE_CARD_AUTHOR);
+    expect(primaryHtml).toContain("dollar-blue.vercel.app");
+    expect(primaryHtml).toContain("por Jonathan Kim");
+
+    const fallbackHtml = renderToStaticMarkup(buildShareCardFallbackElement());
+    expect(fallbackHtml).toContain(SHARE_CARD_BRAND);
+    expect(fallbackHtml).toContain(SHARE_CARD_AUTHOR);
+  });
+
+  it("renders valid PNG responses for primary and fallback cards", async () => {
+    const data = buildShareCardData({
+      latest: {
+        oficial: { value_sell: 1050, value_buy: 1010 },
+        blue: { value_sell: 1220, value_buy: 1200 },
+        lastUpdate: "2026-03-10T15:00:00-03:00",
+      },
+      cryptoExchanges: createUnavailableCryptoExchanges(),
+      dolarApiRates: { mep: null, ccl: null, tarjeta: null },
+    });
+
+    const pngSignature = [0x89, 0x50, 0x4e, 0x47];
+
+    const primaryResponse = renderShareCardImage(data);
+    const primaryBytes = new Uint8Array(await primaryResponse.arrayBuffer());
+    expect(primaryResponse.headers.get("Content-Type")).toContain("image/png");
+    expect(Array.from(primaryBytes.slice(0, 4))).toEqual(pngSignature);
+
+    const fallbackResponse = renderShareCardFallbackImage();
+    const fallbackBytes = new Uint8Array(await fallbackResponse.arrayBuffer());
+    expect(fallbackResponse.headers.get("Content-Type")).toContain("image/png");
+    expect(Array.from(fallbackBytes.slice(0, 4))).toEqual(pngSignature);
   });
 });
