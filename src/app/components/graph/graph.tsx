@@ -1,17 +1,8 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { track } from "@vercel/analytics";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import {
-  CartesianGrid,
-  Legend,
-  Line,
-  LineChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import {
   Box,
   Button,
@@ -36,43 +27,11 @@ import {
 import { DASHBOARD_MAX_WIDTH, SURFACE_COLORS } from "@/lib/layout";
 import { updatePreferencesCookie } from "@/lib/preferences";
 
+const HistoricalChart = dynamic(() => import("./historical-chart"), {
+  ssr: false,
+});
+
 const CHART_HEIGHT = 360;
-
-const currencyTooltipFormatter = new Intl.NumberFormat("es-AR", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-const axisCurrencyFormatter = new Intl.NumberFormat("es-AR", {
-  maximumFractionDigits: 0,
-});
-
-const percentFormatter = new Intl.NumberFormat("es-AR", {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
-
-function formatIsoDateForTooltip(isoDate: string): string {
-  const [year, month, day] = isoDate.split("-");
-  if (!year || !month || !day) {
-    return isoDate;
-  }
-  return `${day}/${month}/${year}`;
-}
-
-function formatAxisDate(isoDate: string, pointCount: number): string {
-  const [year, month, day] = isoDate.split("-");
-  if (!year || !month || !day) {
-    return isoDate;
-  }
-  if (pointCount > 365) {
-    return year;
-  }
-  if (pointCount > 30) {
-    return `${month}/${year}`;
-  }
-  return `${day}/${month}/${year}`;
-}
 
 function validateDateRange(
   startDate: string,
@@ -300,18 +259,22 @@ export default function Graph({
 
   const hasCryptoPoints = useMemo(
     () =>
-      data.some((point) =>
-        isBuy ? point.cryptoBuy !== null : point.cryptoSell !== null
-      ),
-    [data, isBuy]
+      !isBrecha && showCrypto
+        ? data.some((point) =>
+            isBuy ? point.cryptoBuy !== null : point.cryptoSell !== null
+          )
+        : true,
+    [data, isBrecha, isBuy, showCrypto]
   );
 
   const hasMepPoints = useMemo(
     () =>
-      data.some((point) =>
-        isBuy ? point.mepBuy !== null : point.mepSell !== null
-      ),
-    [data, isBuy]
+      !isBrecha && showMep
+        ? data.some((point) =>
+            isBuy ? point.mepBuy !== null : point.mepSell !== null
+          )
+        : true,
+    [data, isBrecha, isBuy, showMep]
   );
 
   const chartData = useMemo(
@@ -581,135 +544,13 @@ export default function Graph({
             aria-label={chartAriaLabel}
             sx={{ width: "100%", height: `${CHART_HEIGHT}px` }}
           >
-            <ResponsiveContainer width="100%" height={CHART_HEIGHT}>
-              <LineChart
-                data={chartData}
-                margin={{ top: 16, right: 20, left: 8, bottom: 8 }}
-              >
-                <CartesianGrid
-                  stroke="rgba(255, 255, 255, 0.14)"
-                  vertical={false}
-                />
-                <XAxis
-                  dataKey="date"
-                  stroke="#d1d5db"
-                  tick={{ fill: "#d1d5db", fontSize: 12 }}
-                  minTickGap={32}
-                  tickFormatter={(value: string) =>
-                    formatAxisDate(value, chartData.length)
-                  }
-                />
-                <YAxis
-                  stroke="#d1d5db"
-                  tick={{ fill: "#d1d5db", fontSize: 12 }}
-                  width={isBrecha ? 56 : 72}
-                  domain={["auto", "auto"]}
-                  padding={{ top: 16, bottom: 16 }}
-                  tickFormatter={(value: number) =>
-                    isBrecha
-                      ? `${percentFormatter.format(value)}%`
-                      : `$\u00A0${axisCurrencyFormatter.format(value)}`
-                  }
-                />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: "#181818",
-                    border: "1px solid rgba(255, 255, 255, 0.22)",
-                    borderRadius: 8,
-                    color: "#ffffff",
-                  }}
-                  labelStyle={{
-                    color: "#d1d5db",
-                    marginBottom: 4,
-                    fontWeight: 600,
-                  }}
-                  labelFormatter={(label) =>
-                    formatIsoDateForTooltip(String(label))
-                  }
-                  formatter={(value, name) => {
-                    if (value === null || value === undefined || value === "") {
-                      return ["N/D", String(name)];
-                    }
-                    const numeric =
-                      typeof value === "number" ? value : Number(value);
-                    if (!Number.isFinite(numeric)) {
-                      return ["N/D", String(name)];
-                    }
-                    if (isBrecha) {
-                      return [`${percentFormatter.format(numeric)}%`, String(name)];
-                    }
-                    return [
-                      `$\u00A0${currencyTooltipFormatter.format(numeric)}`,
-                      String(name),
-                    ];
-                  }}
-                />
-                <Legend wrapperStyle={{ color: "#ffffff", paddingTop: 8 }} />
-                {isBrecha ? (
-                  <Line
-                    type="linear"
-                    dataKey="brechaSell"
-                    name="Brecha Blue vs. Oficial (%)"
-                    stroke="#facc15"
-                    strokeWidth={2}
-                    dot={false}
-                    connectNulls
-                    isAnimationActive={false}
-                  />
-                ) : (
-                  <>
-                    {showOficial ? (
-                      <Line
-                        type="linear"
-                        dataKey={isBuy ? "oficialBuy" : "oficialSell"}
-                        name={isBuy ? "Oficial compra" : "Oficial venta"}
-                        stroke="#4ade80"
-                        strokeWidth={2}
-                        dot={false}
-                        connectNulls
-                        isAnimationActive={false}
-                      />
-                    ) : null}
-                    {showBlue ? (
-                      <Line
-                        type="linear"
-                        dataKey={isBuy ? "blueBuy" : "blueSell"}
-                        name={isBuy ? "Blue compra" : "Blue venta"}
-                        stroke="#6ea8fe"
-                        strokeWidth={2}
-                        dot={false}
-                        connectNulls
-                        isAnimationActive={false}
-                      />
-                    ) : null}
-                    {showCrypto ? (
-                      <Line
-                        type="linear"
-                        dataKey={isBuy ? "cryptoBuy" : "cryptoSell"}
-                        name={isBuy ? "Cripto compra" : "Cripto venta"}
-                        stroke="#facc15"
-                        strokeWidth={2}
-                        dot={false}
-                        connectNulls
-                        isAnimationActive={false}
-                      />
-                    ) : null}
-                    {showMep ? (
-                      <Line
-                        type="linear"
-                        dataKey={isBuy ? "mepBuy" : "mepSell"}
-                        name={isBuy ? "MEP compra" : "MEP venta"}
-                        stroke="#c084fc"
-                        strokeWidth={2}
-                        dot={false}
-                        connectNulls
-                        isAnimationActive={false}
-                      />
-                    ) : null}
-                  </>
-                )}
-              </LineChart>
-            </ResponsiveContainer>
+            <HistoricalChart
+              data={chartData}
+              height={CHART_HEIGHT}
+              isBrecha={isBrecha}
+              isBuy={isBuy}
+              selectedQuotes={selectedQuotes}
+            />
           </Box>
         ) : !isLoading ? (
           <Typography variant="body1" sx={{ textAlign: "center", px: 2 }}>
