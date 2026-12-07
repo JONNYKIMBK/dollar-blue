@@ -13,8 +13,10 @@ import { useEffect, useMemo, useState } from "react";
 import {
   type ConversionDirection,
   type CryptoExchangeId,
+  type DailyVariation,
   type TodayRates,
   calculateBrechaPercent,
+  calculateDailyVariation,
   convertAmount,
   createUnavailableCryptoExchanges,
   findBestCryptoExchanges,
@@ -31,7 +33,10 @@ import { DASHBOARD_MAX_WIDTH, SURFACE_COLORS } from "@/lib/layout";
 import { updateQueryParams } from "@/lib/url-state";
 import Links from "../links/links";
 import CryptoComparator from "./crypto-comparator";
-import QuotesView, { type QuoteViewItem } from "./quotes-view";
+import QuotesView, {
+  type QuoteVariationDisplay,
+  type QuoteViewItem,
+} from "./quotes-view";
 
 const INITIAL_RATES: TodayRates = {
   oficial: { value_sell: 0, value_buy: 0 },
@@ -65,10 +70,54 @@ const amountFormatter = new Intl.NumberFormat("es-AR", {
   maximumFractionDigits: 2,
 });
 
+const wholeArsFormatter = new Intl.NumberFormat("es-AR", {
+  maximumFractionDigits: 0,
+});
+
 const percentFormatter = new Intl.NumberFormat("es-AR", {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });
+
+function formatShortIsoDate(isoDate: string): string {
+  const [, month, day] = isoDate.split("-");
+  if (!month || !day) {
+    return isoDate;
+  }
+  return `${day}/${month}`;
+}
+
+function formatVariationDisplay(
+  variation: DailyVariation | null | undefined
+): QuoteVariationDisplay | null {
+  if (!variation) {
+    return null;
+  }
+
+  const sign =
+    variation.direction === "up"
+      ? "+"
+      : variation.direction === "down"
+        ? "-"
+        : "";
+  const isRoundedPercentZero =
+    Math.round(Math.abs(variation.deltaPercent) * 10) === 0;
+  const percentText = `${isRoundedPercentZero ? "" : sign}${percentFormatter.format(Math.abs(variation.deltaPercent))}%`;
+  const absArs = Math.abs(variation.deltaArs);
+  const arsText =
+    absArs === 0
+      ? "$0"
+      : Number.isInteger(absArs)
+        ? `${sign}$${wholeArsFormatter.format(absArs)}`
+        : `${sign}$${amountFormatter.format(absArs)}`;
+
+  return {
+    compactLabel: percentText,
+    fullLabel: `${percentText} (${arsText})`,
+    title: `Variación diaria vs. cierre anterior ($\u00A0${amountFormatter.format(variation.previousClose)} el ${formatShortIsoDate(variation.previousDate)})`,
+    direction: variation.direction,
+  };
+}
 
 function formatConvertedCell(
   unitPrice: number | null | undefined,
@@ -244,6 +293,7 @@ export default function Today({
           cryptoAvailable: data.cryptoAvailable ?? true,
           lastUpdate: data.lastUpdate ?? null,
           sourceTimestamps: data.sourceTimestamps,
+          insights: data.insights,
         });
         setHasLoaded(true);
         setShouldFetch(false);
@@ -307,6 +357,55 @@ export default function Today({
     return full ? `${sourceLabel}: ${full} (ART)` : null;
   };
 
+  const oficialInsight = baseAvailable ? rates.insights?.oficial : undefined;
+  const blueInsight = baseAvailable ? rates.insights?.blue : undefined;
+  const cryptoInsight = rates.insights?.crypto;
+  const mepInsight = mepAvailable ? rates.insights?.mep : undefined;
+
+  const cryptoPreviousClose =
+    cryptoInsight?.previousClose ??
+    (cryptoInsight?.variation
+      ? {
+          date: cryptoInsight.variation.previousDate,
+          value: cryptoInsight.variation.previousClose,
+        }
+      : null);
+
+  const liveCryptoVariation =
+    cryptoAvailable && cryptoPreviousClose
+      ? calculateDailyVariation(
+          rates.crypto.value_sell,
+          cryptoPreviousClose.value,
+          cryptoPreviousClose.date
+        )
+      : null;
+
+  const cryptoPreviousCloseDate = cryptoPreviousClose?.date ?? null;
+
+  const liveCryptoSparkline = useMemo(() => {
+    if (!cryptoAvailable || !cryptoInsight) {
+      return [];
+    }
+    const basePoints = cryptoInsight.sparkline7d;
+    const liveSell = rates.crypto.value_sell;
+    if (!Number.isFinite(liveSell) || liveSell <= 0 || basePoints.length === 0) {
+      return basePoints;
+    }
+    const lastPoint = basePoints[basePoints.length - 1];
+    if (
+      lastPoint &&
+      (!cryptoPreviousCloseDate || lastPoint.date > cryptoPreviousCloseDate)
+    ) {
+      return [...basePoints.slice(0, -1), { ...lastPoint, value: liveSell }];
+    }
+    return [...basePoints, { date: "live", value: liveSell }].slice(-7);
+  }, [
+    cryptoAvailable,
+    cryptoInsight,
+    cryptoPreviousCloseDate,
+    rates.crypto.value_sell,
+  ]);
+
   const quoteItems: QuoteViewItem[] = [
     {
       id: "oficial",
@@ -332,6 +431,8 @@ export default function Today({
         ? formatTooltipUpdate("Bluelytics (cierre hábil)", bluelyticsTimestamp)
         : null,
       freshnessBadge: null,
+      variation: formatVariationDisplay(oficialInsight?.variation),
+      sparkline7d: oficialInsight?.sparkline7d ?? [],
     },
     {
       id: "blue",
@@ -357,6 +458,8 @@ export default function Today({
         ? formatTooltipUpdate("Bluelytics (cierre hábil)", bluelyticsTimestamp)
         : null,
       freshnessBadge: null,
+      variation: formatVariationDisplay(blueInsight?.variation),
+      sparkline7d: blueInsight?.sparkline7d ?? [],
     },
     {
       id: "crypto",
@@ -382,6 +485,8 @@ export default function Today({
         ? formatTooltipUpdate("CriptoYa (24/7)", cryptoTimestamp)
         : null,
       freshnessBadge: cryptoAvailable && cryptoShort ? "24/7" : null,
+      variation: formatVariationDisplay(liveCryptoVariation),
+      sparkline7d: liveCryptoSparkline,
     },
     {
       id: "mep",
@@ -407,6 +512,8 @@ export default function Today({
         ? formatTooltipUpdate("DolarApi", rates.mep?.updatedAt ?? dolarApiTimestamp)
         : null,
       freshnessBadge: null,
+      variation: formatVariationDisplay(mepInsight?.variation),
+      sparkline7d: mepInsight?.sparkline7d ?? [],
     },
     {
       id: "ccl",
@@ -432,6 +539,8 @@ export default function Today({
         ? formatTooltipUpdate("DolarApi", rates.ccl?.updatedAt ?? dolarApiTimestamp)
         : null,
       freshnessBadge: null,
+      variation: null,
+      sparkline7d: [],
     },
     {
       id: "tarjeta",
@@ -460,6 +569,8 @@ export default function Today({
           )
         : null,
       freshnessBadge: null,
+      variation: null,
+      sparkline7d: [],
     },
   ];
 
