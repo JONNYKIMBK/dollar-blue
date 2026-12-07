@@ -401,4 +401,102 @@ test.describe("Dólar Blue dashboard", () => {
 
     expect(blockingViolations).toEqual([]);
   });
+
+  test("shares PNG quote card from header on desktop and mobile and serves /api/share-card PNG", async ({
+    page,
+    request,
+  }) => {
+    const realShareCard = await request.get("/api/share-card");
+    expect(realShareCard.status()).toBe(200);
+    expect(realShareCard.headers()["content-type"]).toContain("image/png");
+    const realPngBytes = await realShareCard.body();
+    expect(Array.from(realPngBytes.subarray(0, 4))).toEqual([
+      0x89, 0x50, 0x4e, 0x47,
+    ]);
+
+    const tinyPngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    const tinyPngBuffer = Buffer.from(tinyPngBase64, "base64");
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "canShare", {
+        configurable: true,
+        value: () => false,
+      });
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          write: async () => {
+            throw new Error("Clipboard unavailable in test");
+          },
+        },
+      });
+    });
+
+    let shareCardRequests = 0;
+    await page.route("**/api/share-card", async (route) => {
+      shareCardRequests += 1;
+      await route.fulfill({
+        status: 200,
+        contentType: "image/png",
+        body: tinyPngBuffer,
+      });
+    });
+
+    await page.goto("/");
+
+    const shareButton = page.getByRole("button", {
+      name: "Compartir cotizaciones como imagen PNG",
+    });
+    await expect(shareButton).toBeVisible();
+
+    const downloadPromise = page.waitForEvent("download");
+    await shareButton.click();
+    const download = await downloadPromise;
+    expect(download.suggestedFilename()).toMatch(
+      /^dollar-blue-\d{4}-\d{2}-\d{2}\.png$/
+    );
+    expect(shareCardRequests).toBe(1);
+    await expect(shareButton).toContainText("Descargada");
+
+    const desktopAxe = await new AxeBuilder({ page }).analyze();
+    expect(
+      desktopAxe.violations.filter(
+        (v) => v.impact === "critical" || v.impact === "serious"
+      )
+    ).toEqual([]);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "canShare", {
+        configurable: true,
+        value: (data?: ShareData) => Boolean(data?.files?.length),
+      });
+      Object.defineProperty(navigator, "share", {
+        configurable: true,
+        value: async () => {},
+      });
+    });
+
+    await page.goto("/");
+    const mobileShareButton = page.getByRole("button", {
+      name: "Compartir cotizaciones como imagen PNG",
+    });
+    await expect(mobileShareButton).toBeVisible();
+    await mobileShareButton.click();
+    await expect(mobileShareButton).toContainText("Compartida");
+
+    const hasHorizontalOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth
+    );
+    expect(hasHorizontalOverflow).toBe(false);
+
+    const mobileAxe = await new AxeBuilder({ page }).analyze();
+    expect(
+      mobileAxe.violations.filter(
+        (v) => v.impact === "critical" || v.impact === "serious"
+      )
+    ).toEqual([]);
+  });
 });

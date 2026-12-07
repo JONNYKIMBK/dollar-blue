@@ -24,7 +24,25 @@ export default function DashboardSkeleton() {
         <div style={{ fontSize: "1.5rem", fontWeight: 600, color: "#ffffff" }}>
           Cotización del dólar
         </div>
-        <Links />
+        <div
+          style={{
+            display: "inline-flex",
+            alignItems: "center",
+            gap: 10,
+          }}
+        >
+          <div
+            aria-hidden="true"
+            style={{
+              minWidth: 112,
+              height: 36,
+              borderRadius: 8,
+              border: `1px solid ${SURFACE_COLORS.border}`,
+              backgroundColor: SURFACE_COLORS.subtleBg,
+            }}
+          />
+          <Links />
+        </div>
       </header>
       <div role="status" aria-live="polite" aria-busy="true">
         <div
