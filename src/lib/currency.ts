@@ -28,11 +28,31 @@ export type GraphRangePreset = (typeof GRAPH_RANGE_PRESETS)[number]["id"];
 
 export type GraphSeries = "sell" | "buy" | "brecha";
 
+export const QUOTE_COLORS = {
+  oficial: "#4ade80",
+  blue: "#6ea8fe",
+  crypto: "#facc15",
+  mep: "#c084fc",
+  ccl: "#fb923c",
+  tarjeta: "#f472b6",
+} as const;
+
+export type QuoteId = keyof typeof QUOTE_COLORS;
+
+export const QUOTE_DEFINITIONS = [
+  { id: "oficial", label: "Oficial", color: QUOTE_COLORS.oficial },
+  { id: "blue", label: "Blue", color: QUOTE_COLORS.blue },
+  { id: "crypto", label: "Cripto", color: QUOTE_COLORS.crypto },
+  { id: "mep", label: "MEP", color: QUOTE_COLORS.mep },
+  { id: "ccl", label: "CCL", color: QUOTE_COLORS.ccl },
+  { id: "tarjeta", label: "Tarjeta", color: QUOTE_COLORS.tarjeta },
+] as const;
+
 export const GRAPH_QUOTE_OPTIONS = [
-  { id: "oficial", label: "Oficial", color: "#4ade80" },
-  { id: "blue", label: "Blue", color: "#6ea8fe" },
-  { id: "crypto", label: "Cripto", color: "#facc15" },
-  { id: "mep", label: "MEP", color: "#c084fc" },
+  { id: "oficial", label: "Oficial", color: QUOTE_COLORS.oficial },
+  { id: "blue", label: "Blue", color: QUOTE_COLORS.blue },
+  { id: "crypto", label: "Cripto", color: QUOTE_COLORS.crypto },
+  { id: "mep", label: "MEP", color: QUOTE_COLORS.mep },
 ] as const;
 
 export type GraphQuoteId = (typeof GRAPH_QUOTE_OPTIONS)[number]["id"];
@@ -254,13 +274,107 @@ const artShortDateTimeFormatter = new Intl.DateTimeFormat("es-AR", {
   hour12: false,
 });
 
-export function resolveExchange(
+const decimal2Formatter = new Intl.NumberFormat("es-AR", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const integerFormatter = new Intl.NumberFormat("es-AR", {
+  maximumFractionDigits: 0,
+});
+
+const percent1Formatter = new Intl.NumberFormat("es-AR", {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+export function formatDecimalAr(value: number): string {
+  return decimal2Formatter.format(value);
+}
+
+export function formatIntegerAr(value: number): string {
+  return integerFormatter.format(value);
+}
+
+export function formatPercentAr(
+  value: number,
+  fractionDigits: 1 | 2 = 1
+): string {
+  const formatter =
+    fractionDigits === 2 ? decimal2Formatter : percent1Formatter;
+  return `${formatter.format(value)}%`;
+}
+
+export function formatShortIsoDate(isoDate: string): string {
+  const [, month, day] = isoDate.split("-");
+  if (!month || !day) {
+    return isoDate;
+  }
+  return `${day}/${month}`;
+}
+
+export function formatFullIsoDate(isoDate: string): string {
+  const [year, month, day] = isoDate.split("-");
+  if (!year || !month || !day) {
+    return isoDate;
+  }
+  return `${day}/${month}/${year}`;
+}
+
+export function compareIsoDates(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function isPositiveFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
+}
+
+export function parseAllowedExchange(
   raw: string | null | undefined
-): CryptoExchangeId {
+): CryptoExchangeId | null {
   if (raw && ALLOWED_EXCHANGES.has(raw)) {
     return raw as CryptoExchangeId;
   }
-  return "binance";
+  return null;
+}
+
+export function resolveExchange(
+  raw: string | null | undefined
+): CryptoExchangeId {
+  return parseAllowedExchange(raw) ?? "binance";
+}
+
+export function selectCryptoQuote(
+  cryptoExchanges: readonly CryptoExchangeQuote[],
+  exchange: CryptoExchangeId
+): {
+  crypto: BluelyticsQuote;
+  cryptoAvailable: boolean;
+  cryptoUpdatedAt: string | null;
+} {
+  const selected = cryptoExchanges.find((item) => item.exchange === exchange);
+  if (selected && selected.available) {
+    return {
+      crypto: {
+        value_sell: selected.value_sell,
+        value_buy: selected.value_buy,
+      },
+      cryptoAvailable: true,
+      cryptoUpdatedAt: selected.updatedAt ?? null,
+    };
+  }
+
+  const fallbackUpdatedAt = pickLatestTimestamp(
+    cryptoExchanges
+      .filter((item) => item.available)
+      .map((item) => item.updatedAt)
+  );
+
+  return {
+    crypto: { value_sell: 0, value_buy: 0 },
+    cryptoAvailable: false,
+    cryptoUpdatedAt: fallbackUpdatedAt,
+  };
 }
 
 export function getExchangeLabel(exchange: string): string {
@@ -479,12 +593,18 @@ export function parseUtcDate(dateStr: string): Date {
   return new Date(Date.UTC(year, month - 1, day));
 }
 
-export function isValidIsoDate(dateStr: string): boolean {
+export function parseValidIsoDate(dateStr: string): Date | null {
   if (!ISO_DATE_RE.test(dateStr)) {
-    return false;
+    return null;
   }
   const parsed = parseUtcDate(dateStr);
-  return !Number.isNaN(parsed.getTime()) && formatUtcDate(parsed) === dateStr;
+  return !Number.isNaN(parsed.getTime()) && formatUtcDate(parsed) === dateStr
+    ? parsed
+    : null;
+}
+
+export function isValidIsoDate(dateStr: string): boolean {
+  return parseValidIsoDate(dateStr) !== null;
 }
 
 export function isWeekdayUtc(date: Date): boolean {

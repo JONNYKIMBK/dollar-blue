@@ -6,6 +6,7 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { SURFACE_COLORS } from "@/lib/layout";
+import { SITE_URL } from "@/lib/site";
 import theme from "@/theme";
 import "./globals.css";
 
@@ -24,10 +25,10 @@ function resolveMetadataBase(): URL {
     try {
       return new URL(normalized);
     } catch {
-      return new URL("https://dollar-blue.vercel.app");
+      return new URL(SITE_URL);
     }
   }
-  return new URL("https://dollar-blue.vercel.app");
+  return new URL(SITE_URL);
 }
 
 export const metadata: Metadata = {

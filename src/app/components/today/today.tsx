@@ -9,24 +9,31 @@ import {
   Typography,
 } from "@mui/material";
 import { track } from "@vercel/analytics";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  QUOTE_COLORS,
   type ConversionDirection,
   type CryptoExchangeId,
   type DailyVariation,
+  type SparklinePoint,
   type TodayRates,
   calculateBrechaPercent,
   calculateDailyVariation,
   convertAmount,
   createUnavailableCryptoExchanges,
   findBestCryptoExchanges,
+  formatDecimalAr,
+  formatIntegerAr,
   formatLastUpdateArt,
+  formatPercentAr,
+  formatShortIsoDate,
   formatShortUpdateArt,
   getExchangeLabel,
   isValidUsdAmountInput,
   parseUsdAmountInput,
   pickLatestTimestamp,
   resolveExchange,
+  selectCryptoQuote,
   sortCryptoExchangesBySpread,
 } from "@/lib/currency";
 import { DASHBOARD_MAX_WIDTH, SURFACE_COLORS } from "@/lib/layout";
@@ -57,35 +64,14 @@ const INITIAL_RATES: TodayRates = {
   },
 };
 
-const QUOTE_COLORS = {
-  oficial: "#4ade80",
-  blue: "#6ea8fe",
-  crypto: "#facc15",
-  mep: "#c084fc",
-  ccl: "#fb923c",
-  tarjeta: "#f472b6",
-} as const;
+const EMPTY_SPARKLINE: readonly SparklinePoint[] = [];
 
-const amountFormatter = new Intl.NumberFormat("es-AR", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-const wholeArsFormatter = new Intl.NumberFormat("es-AR", {
-  maximumFractionDigits: 0,
-});
-
-const percentFormatter = new Intl.NumberFormat("es-AR", {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
-
-function formatShortIsoDate(isoDate: string): string {
-  const [, month, day] = isoDate.split("-");
-  if (!month || !day) {
-    return isoDate;
-  }
-  return `${day}/${month}`;
+function formatTooltipUpdate(
+  sourceLabel: string,
+  timestamp: string | null | undefined
+): string | null {
+  const full = formatLastUpdateArt(timestamp ?? null);
+  return full ? `${sourceLabel}: ${full} (ART)` : null;
 }
 
 function formatVariationDisplay(
@@ -103,19 +89,19 @@ function formatVariationDisplay(
         : "";
   const isRoundedPercentZero =
     Math.round(Math.abs(variation.deltaPercent) * 10) === 0;
-  const percentText = `${isRoundedPercentZero ? "" : sign}${percentFormatter.format(Math.abs(variation.deltaPercent))}%`;
+  const percentText = `${isRoundedPercentZero ? "" : sign}${formatPercentAr(Math.abs(variation.deltaPercent))}`;
   const absArs = Math.abs(variation.deltaArs);
   const arsText =
     absArs === 0
       ? "$0"
       : Number.isInteger(absArs)
-        ? `${sign}$${wholeArsFormatter.format(absArs)}`
-        : `${sign}$${amountFormatter.format(absArs)}`;
+        ? `${sign}$${formatIntegerAr(absArs)}`
+        : `${sign}$${formatDecimalAr(absArs)}`;
 
   return {
     compactLabel: percentText,
     fullLabel: `${percentText} (${arsText})`,
-    title: `Variación diaria vs. cierre anterior ($\u00A0${amountFormatter.format(variation.previousClose)} el ${formatShortIsoDate(variation.previousDate)})`,
+    title: `Variación diaria vs. cierre anterior ($\u00A0${formatDecimalAr(variation.previousClose)} el ${formatShortIsoDate(variation.previousDate)})`,
     direction: variation.direction,
   };
 }
@@ -144,7 +130,7 @@ function formatConvertedCell(
     return "—";
   }
   const prefix = direction === "ars-to-usd" ? "US$" : "$";
-  return `${prefix}\u00A0${amountFormatter.format(converted)}`;
+  return `${prefix}\u00A0${formatDecimalAr(converted)}`;
 }
 
 interface TodayProps {
@@ -175,52 +161,46 @@ export default function Today({
 
   const amount = parseUsdAmountInput(amountInput);
 
-  const applyExchangeSelection = (nextExchange: CryptoExchangeId) => {
-    if (nextExchange !== exchange) {
-      track("exchange_change", {
-        exchange: nextExchange,
-        source: "comparator",
-      });
-    }
-    setExchange(nextExchange);
-    updatePreferencesCookie({ exchange: nextExchange });
+  const applyExchangeSelection = useCallback(
+    (nextExchange: CryptoExchangeId) => {
+      if (nextExchange !== exchange) {
+        track("exchange_change", {
+          exchange: nextExchange,
+          source: "comparator",
+        });
+      }
+      setExchange(nextExchange);
+      updatePreferencesCookie({ exchange: nextExchange });
 
-    const cachedEntry = rates.cryptoExchanges.find(
-      (item) => item.exchange === nextExchange
-    );
-    if (hasLoaded && cachedEntry) {
+      const hasCachedEntry =
+        hasLoaded &&
+        rates.cryptoExchanges.some((item) => item.exchange === nextExchange);
+      if (!hasCachedEntry) {
+        setShouldFetch(true);
+        return;
+      }
+
       setRates((prev) => {
-        const nextCryptoUpdatedAt = cachedEntry.available
-          ? (cachedEntry.updatedAt ?? null)
-          : pickLatestTimestamp(
-              prev.cryptoExchanges
-                .filter((item) => item.available)
-                .map((item) => item.updatedAt)
-            );
-
+        const { crypto, cryptoAvailable, cryptoUpdatedAt } = selectCryptoQuote(
+          prev.cryptoExchanges,
+          nextExchange
+        );
         return {
           ...prev,
           exchange: nextExchange,
-          crypto: cachedEntry.available
-            ? {
-                value_sell: cachedEntry.value_sell,
-                value_buy: cachedEntry.value_buy,
-              }
-            : { value_sell: 0, value_buy: 0 },
-          cryptoAvailable: cachedEntry.available,
+          crypto,
+          cryptoAvailable,
           sourceTimestamps: prev.sourceTimestamps
             ? {
                 ...prev.sourceTimestamps,
-                criptoya: nextCryptoUpdatedAt,
+                criptoya: cryptoUpdatedAt,
               }
             : undefined,
         };
       });
-      return;
-    }
-
-    setShouldFetch(true);
-  };
+    },
+    [exchange, hasLoaded, rates.cryptoExchanges]
+  );
 
   const handleDirectionChange = (
     _event: React.MouseEvent<HTMLElement>,
@@ -312,291 +292,274 @@ export default function Today({
   }, [exchange, retryCount, shouldFetch]);
 
   const isBaseLoading = loading && !hasLoaded;
-  const baseAvailable = hasLoaded;
-  const cryptoAvailable = hasLoaded && rates.cryptoAvailable;
-  const mepAvailable = hasLoaded && rates.mep !== null;
-  const cclAvailable = hasLoaded && rates.ccl !== null;
-  const tarjetaAvailable = hasLoaded && rates.tarjeta !== null;
 
-  const activeExchangeLabel = getExchangeLabel(exchange);
-  const bluelyticsTimestamp =
-    rates.sourceTimestamps?.bluelytics ?? rates.lastUpdate;
-  const selectedExchangeEntry = rates.cryptoExchanges.find(
-    (item) => item.exchange === exchange
-  );
-  const cryptoTimestamp = selectedExchangeEntry
-    ? selectedExchangeEntry.available
-      ? (selectedExchangeEntry.updatedAt ?? null)
-      : (rates.sourceTimestamps?.criptoya ?? null)
-    : (rates.sourceTimestamps?.criptoya ?? null);
-  const dolarApiTimestamp =
-    rates.sourceTimestamps?.dolarApi ??
-    pickLatestTimestamp([
-      rates.mep?.updatedAt,
-      rates.ccl?.updatedAt,
-      rates.tarjeta?.updatedAt,
-    ]);
+  const quoteMeta = useMemo(() => {
+    const baseAvailable = hasLoaded;
+    const cryptoAvailable = hasLoaded && rates.cryptoAvailable;
+    const mepAvailable = hasLoaded && rates.mep !== null;
+    const cclAvailable = hasLoaded && rates.ccl !== null;
+    const tarjetaAvailable = hasLoaded && rates.tarjeta !== null;
 
-  const bluelyticsShort = formatShortUpdateArt(bluelyticsTimestamp);
-  const cryptoShort = formatShortUpdateArt(cryptoTimestamp);
-  const dolarApiShort = formatShortUpdateArt(dolarApiTimestamp);
-  const mepShort = formatShortUpdateArt(rates.mep?.updatedAt ?? dolarApiTimestamp);
-  const cclShort = formatShortUpdateArt(rates.ccl?.updatedAt ?? dolarApiTimestamp);
-  const tarjetaShort = formatShortUpdateArt(
-    rates.tarjeta?.updatedAt ?? dolarApiTimestamp
-  );
+    const activeExchangeLabel = getExchangeLabel(exchange);
+    const bluelyticsTimestamp =
+      rates.sourceTimestamps?.bluelytics ?? rates.lastUpdate;
+    const selectedExchangeEntry = rates.cryptoExchanges.find(
+      (item) => item.exchange === exchange
+    );
+    const cryptoTimestamp = selectedExchangeEntry
+      ? selectedExchangeEntry.available
+        ? (selectedExchangeEntry.updatedAt ?? null)
+        : (rates.sourceTimestamps?.criptoya ?? null)
+      : (rates.sourceTimestamps?.criptoya ?? null);
+    const dolarApiTimestamp =
+      rates.sourceTimestamps?.dolarApi ??
+      pickLatestTimestamp([
+        rates.mep?.updatedAt,
+        rates.ccl?.updatedAt,
+        rates.tarjeta?.updatedAt,
+      ]);
 
-  const formatTooltipUpdate = (
-    sourceLabel: string,
-    timestamp: string | null | undefined
-  ): string | null => {
-    const full = formatLastUpdateArt(timestamp ?? null);
-    return full ? `${sourceLabel}: ${full} (ART)` : null;
-  };
+    const bluelyticsShort = formatShortUpdateArt(bluelyticsTimestamp);
+    const cryptoShort = formatShortUpdateArt(cryptoTimestamp);
+    const dolarApiShort = formatShortUpdateArt(dolarApiTimestamp);
+    const mepShort = formatShortUpdateArt(
+      rates.mep?.updatedAt ?? dolarApiTimestamp
+    );
+    const cclShort = formatShortUpdateArt(
+      rates.ccl?.updatedAt ?? dolarApiTimestamp
+    );
+    const tarjetaShort = formatShortUpdateArt(
+      rates.tarjeta?.updatedAt ?? dolarApiTimestamp
+    );
 
-  const oficialInsight = baseAvailable ? rates.insights?.oficial : undefined;
-  const blueInsight = baseAvailable ? rates.insights?.blue : undefined;
-  const cryptoInsight = rates.insights?.crypto;
-  const mepInsight = mepAvailable ? rates.insights?.mep : undefined;
+    const oficialInsight = baseAvailable ? rates.insights?.oficial : undefined;
+    const blueInsight = baseAvailable ? rates.insights?.blue : undefined;
+    const cryptoInsight = rates.insights?.crypto;
+    const mepInsight = mepAvailable ? rates.insights?.mep : undefined;
 
-  const cryptoPreviousClose =
-    cryptoInsight?.previousClose ??
-    (cryptoInsight?.variation
-      ? {
-          date: cryptoInsight.variation.previousDate,
-          value: cryptoInsight.variation.previousClose,
+    const cryptoPreviousClose =
+      cryptoInsight?.previousClose ??
+      (cryptoInsight?.variation
+        ? {
+            date: cryptoInsight.variation.previousDate,
+            value: cryptoInsight.variation.previousClose,
+          }
+        : null);
+
+    const liveCryptoVariation =
+      cryptoAvailable && cryptoPreviousClose
+        ? calculateDailyVariation(
+            rates.crypto.value_sell,
+            cryptoPreviousClose.value,
+            cryptoPreviousClose.date
+          )
+        : null;
+
+    let liveCryptoSparkline: readonly SparklinePoint[] = EMPTY_SPARKLINE;
+    if (cryptoAvailable && cryptoInsight) {
+      const basePoints = cryptoInsight.sparkline7d;
+      const liveSell = rates.crypto.value_sell;
+      if (
+        !Number.isFinite(liveSell) ||
+        liveSell <= 0 ||
+        basePoints.length === 0
+      ) {
+        liveCryptoSparkline = basePoints;
+      } else {
+        const lastPoint = basePoints[basePoints.length - 1];
+        const prevDate = cryptoPreviousClose?.date ?? null;
+        if (lastPoint && (!prevDate || lastPoint.date > prevDate)) {
+          liveCryptoSparkline = [
+            ...basePoints.slice(0, -1),
+            { ...lastPoint, value: liveSell },
+          ];
+        } else {
+          liveCryptoSparkline = [
+            ...basePoints,
+            { date: "live", value: liveSell },
+          ].slice(-7);
         }
-      : null);
+      }
+    }
 
-  const liveCryptoVariation =
-    cryptoAvailable && cryptoPreviousClose
-      ? calculateDailyVariation(
-          rates.crypto.value_sell,
-          cryptoPreviousClose.value,
-          cryptoPreviousClose.date
-        )
+    const brecha = hasLoaded
+      ? calculateBrechaPercent(rates.oficial.value_sell, rates.blue.value_sell)
       : null;
 
-  const cryptoPreviousCloseDate = cryptoPreviousClose?.date ?? null;
-
-  const liveCryptoSparkline = useMemo(() => {
-    if (!cryptoAvailable || !cryptoInsight) {
-      return [];
+    const freshnessParts: Array<{
+      id: string;
+      text: string;
+      title: string | null;
+    }> = [];
+    if (bluelyticsShort) {
+      freshnessParts.push({
+        id: "bluelytics",
+        text: `Oficial/Blue (hábil): ${bluelyticsShort}`,
+        title: formatTooltipUpdate("Bluelytics", bluelyticsTimestamp),
+      });
     }
-    const basePoints = cryptoInsight.sparkline7d;
-    const liveSell = rates.crypto.value_sell;
-    if (!Number.isFinite(liveSell) || liveSell <= 0 || basePoints.length === 0) {
-      return basePoints;
+    if (cryptoShort) {
+      freshnessParts.push({
+        id: "criptoya",
+        text: `Cripto (24/7): ${cryptoShort}`,
+        title: formatTooltipUpdate("CriptoYa", cryptoTimestamp),
+      });
     }
-    const lastPoint = basePoints[basePoints.length - 1];
-    if (
-      lastPoint &&
-      (!cryptoPreviousCloseDate || lastPoint.date > cryptoPreviousCloseDate)
-    ) {
-      return [...basePoints.slice(0, -1), { ...lastPoint, value: liveSell }];
+    if (dolarApiShort) {
+      freshnessParts.push({
+        id: "dolarapi",
+        text: `MEP/CCL: ${dolarApiShort}`,
+        title: formatTooltipUpdate("DolarApi", dolarApiTimestamp),
+      });
     }
-    return [...basePoints, { date: "live", value: liveSell }].slice(-7);
-  }, [
-    cryptoAvailable,
-    cryptoInsight,
-    cryptoPreviousCloseDate,
-    rates.crypto.value_sell,
-  ]);
 
-  const quoteItems: QuoteViewItem[] = [
-    {
-      id: "oficial",
-      label: "Oficial",
-      color: QUOTE_COLORS.oficial,
-      subtitle: null,
-      sell: formatConvertedCell(
-        rates.oficial.value_sell,
-        amount,
-        direction,
-        isBaseLoading,
-        baseAvailable
-      ),
-      buy: formatConvertedCell(
-        rates.oficial.value_buy,
-        amount,
-        direction,
-        isBaseLoading,
-        baseAvailable
-      ),
-      updatedAtLabel: baseAvailable ? bluelyticsShort : null,
-      updatedAtTitle: baseAvailable
-        ? formatTooltipUpdate("Bluelytics (cierre hábil)", bluelyticsTimestamp)
-        : null,
-      freshnessBadge: null,
-      variation: formatVariationDisplay(oficialInsight?.variation),
-      sparkline7d: oficialInsight?.sparkline7d ?? [],
-    },
-    {
-      id: "blue",
-      label: "Blue",
-      color: QUOTE_COLORS.blue,
-      subtitle: null,
-      sell: formatConvertedCell(
-        rates.blue.value_sell,
-        amount,
-        direction,
-        isBaseLoading,
-        baseAvailable
-      ),
-      buy: formatConvertedCell(
-        rates.blue.value_buy,
-        amount,
-        direction,
-        isBaseLoading,
-        baseAvailable
-      ),
-      updatedAtLabel: baseAvailable ? bluelyticsShort : null,
-      updatedAtTitle: baseAvailable
-        ? formatTooltipUpdate("Bluelytics (cierre hábil)", bluelyticsTimestamp)
-        : null,
-      freshnessBadge: null,
-      variation: formatVariationDisplay(blueInsight?.variation),
-      sparkline7d: blueInsight?.sparkline7d ?? [],
-    },
-    {
-      id: "crypto",
-      label: "Cripto",
-      color: QUOTE_COLORS.crypto,
-      subtitle: activeExchangeLabel,
-      sell: formatConvertedCell(
-        rates.crypto.value_sell,
-        amount,
-        direction,
-        loading,
-        cryptoAvailable
-      ),
-      buy: formatConvertedCell(
-        rates.crypto.value_buy,
-        amount,
-        direction,
-        loading,
-        cryptoAvailable
-      ),
-      updatedAtLabel: cryptoAvailable ? cryptoShort : null,
-      updatedAtTitle: cryptoAvailable
-        ? formatTooltipUpdate("CriptoYa (24/7)", cryptoTimestamp)
-        : null,
-      freshnessBadge: cryptoAvailable && cryptoShort ? "24/7" : null,
-      variation: formatVariationDisplay(liveCryptoVariation),
-      sparkline7d: liveCryptoSparkline,
-    },
-    {
-      id: "mep",
-      label: "MEP",
-      color: QUOTE_COLORS.mep,
-      subtitle: null,
-      sell: formatConvertedCell(
-        rates.mep?.value_sell,
-        amount,
-        direction,
-        isBaseLoading,
-        mepAvailable
-      ),
-      buy: formatConvertedCell(
-        rates.mep?.value_buy,
-        amount,
-        direction,
-        isBaseLoading,
-        mepAvailable
-      ),
-      updatedAtLabel: mepAvailable ? mepShort : null,
-      updatedAtTitle: mepAvailable
-        ? formatTooltipUpdate("DolarApi", rates.mep?.updatedAt ?? dolarApiTimestamp)
-        : null,
-      freshnessBadge: null,
-      variation: formatVariationDisplay(mepInsight?.variation),
-      sparkline7d: mepInsight?.sparkline7d ?? [],
-    },
-    {
-      id: "ccl",
-      label: "CCL",
-      color: QUOTE_COLORS.ccl,
-      subtitle: null,
-      sell: formatConvertedCell(
-        rates.ccl?.value_sell,
-        amount,
-        direction,
-        isBaseLoading,
-        cclAvailable
-      ),
-      buy: formatConvertedCell(
-        rates.ccl?.value_buy,
-        amount,
-        direction,
-        isBaseLoading,
-        cclAvailable
-      ),
-      updatedAtLabel: cclAvailable ? cclShort : null,
-      updatedAtTitle: cclAvailable
-        ? formatTooltipUpdate("DolarApi", rates.ccl?.updatedAt ?? dolarApiTimestamp)
-        : null,
-      freshnessBadge: null,
-      variation: null,
-      sparkline7d: [],
-    },
-    {
-      id: "tarjeta",
-      label: "Tarjeta",
-      color: QUOTE_COLORS.tarjeta,
-      subtitle: null,
-      sell: formatConvertedCell(
-        rates.tarjeta?.value_sell,
-        amount,
-        direction,
-        isBaseLoading,
-        tarjetaAvailable
-      ),
-      buy: formatConvertedCell(
-        rates.tarjeta?.value_buy,
-        amount,
-        direction,
-        isBaseLoading,
-        tarjetaAvailable
-      ),
-      updatedAtLabel: tarjetaAvailable ? tarjetaShort : null,
-      updatedAtTitle: tarjetaAvailable
-        ? formatTooltipUpdate(
-            "DolarApi",
-            rates.tarjeta?.updatedAt ?? dolarApiTimestamp
-          )
-        : null,
-      freshnessBadge: null,
-      variation: null,
-      sparkline7d: [],
-    },
-  ];
+    const bluelyticsTooltip = baseAvailable
+      ? formatTooltipUpdate("Bluelytics (cierre hábil)", bluelyticsTimestamp)
+      : null;
 
-  const brecha = hasLoaded
-    ? calculateBrechaPercent(rates.oficial.value_sell, rates.blue.value_sell)
-    : null;
-  const freshnessParts: Array<{ id: string; text: string; title: string | null }> =
-    [];
-  if (bluelyticsShort) {
-    freshnessParts.push({
-      id: "bluelytics",
-      text: `Oficial/Blue (hábil): ${bluelyticsShort}`,
-      title: formatTooltipUpdate("Bluelytics", bluelyticsTimestamp),
-    });
-  }
-  if (cryptoShort) {
-    freshnessParts.push({
-      id: "criptoya",
-      text: `Cripto (24/7): ${cryptoShort}`,
-      title: formatTooltipUpdate("CriptoYa", cryptoTimestamp),
-    });
-  }
-  if (dolarApiShort) {
-    freshnessParts.push({
-      id: "dolarapi",
-      text: `MEP/CCL: ${dolarApiShort}`,
-      title: formatTooltipUpdate("DolarApi", dolarApiTimestamp),
-    });
-  }
+    return {
+      brecha,
+      freshnessParts,
+      specs: [
+        {
+          id: "oficial",
+          label: "Oficial",
+          color: QUOTE_COLORS.oficial,
+          subtitle: null,
+          sellValue: rates.oficial.value_sell,
+          buyValue: rates.oficial.value_buy,
+          isAvailable: baseAvailable,
+          updatedAtLabel: baseAvailable ? bluelyticsShort : null,
+          updatedAtTitle: bluelyticsTooltip,
+          freshnessBadge: null,
+          variation: formatVariationDisplay(oficialInsight?.variation),
+          sparkline7d: oficialInsight?.sparkline7d ?? EMPTY_SPARKLINE,
+        },
+        {
+          id: "blue",
+          label: "Blue",
+          color: QUOTE_COLORS.blue,
+          subtitle: null,
+          sellValue: rates.blue.value_sell,
+          buyValue: rates.blue.value_buy,
+          isAvailable: baseAvailable,
+          updatedAtLabel: baseAvailable ? bluelyticsShort : null,
+          updatedAtTitle: bluelyticsTooltip,
+          freshnessBadge: null,
+          variation: formatVariationDisplay(blueInsight?.variation),
+          sparkline7d: blueInsight?.sparkline7d ?? EMPTY_SPARKLINE,
+        },
+        {
+          id: "crypto",
+          label: "Cripto",
+          color: QUOTE_COLORS.crypto,
+          subtitle: activeExchangeLabel,
+          sellValue: rates.crypto.value_sell,
+          buyValue: rates.crypto.value_buy,
+          isAvailable: cryptoAvailable,
+          updatedAtLabel: cryptoAvailable ? cryptoShort : null,
+          updatedAtTitle: cryptoAvailable
+            ? formatTooltipUpdate("CriptoYa (24/7)", cryptoTimestamp)
+            : null,
+          freshnessBadge: cryptoAvailable && cryptoShort ? "24/7" : null,
+          variation: formatVariationDisplay(liveCryptoVariation),
+          sparkline7d: liveCryptoSparkline,
+        },
+        {
+          id: "mep",
+          label: "MEP",
+          color: QUOTE_COLORS.mep,
+          subtitle: null,
+          sellValue: rates.mep?.value_sell,
+          buyValue: rates.mep?.value_buy,
+          isAvailable: mepAvailable,
+          updatedAtLabel: mepAvailable ? mepShort : null,
+          updatedAtTitle: mepAvailable
+            ? formatTooltipUpdate(
+                "DolarApi",
+                rates.mep?.updatedAt ?? dolarApiTimestamp
+              )
+            : null,
+          freshnessBadge: null,
+          variation: formatVariationDisplay(mepInsight?.variation),
+          sparkline7d: mepInsight?.sparkline7d ?? EMPTY_SPARKLINE,
+        },
+        {
+          id: "ccl",
+          label: "CCL",
+          color: QUOTE_COLORS.ccl,
+          subtitle: null,
+          sellValue: rates.ccl?.value_sell,
+          buyValue: rates.ccl?.value_buy,
+          isAvailable: cclAvailable,
+          updatedAtLabel: cclAvailable ? cclShort : null,
+          updatedAtTitle: cclAvailable
+            ? formatTooltipUpdate(
+                "DolarApi",
+                rates.ccl?.updatedAt ?? dolarApiTimestamp
+              )
+            : null,
+          freshnessBadge: null,
+          variation: null,
+          sparkline7d: EMPTY_SPARKLINE,
+        },
+        {
+          id: "tarjeta",
+          label: "Tarjeta",
+          color: QUOTE_COLORS.tarjeta,
+          subtitle: null,
+          sellValue: rates.tarjeta?.value_sell,
+          buyValue: rates.tarjeta?.value_buy,
+          isAvailable: tarjetaAvailable,
+          updatedAtLabel: tarjetaAvailable ? tarjetaShort : null,
+          updatedAtTitle: tarjetaAvailable
+            ? formatTooltipUpdate(
+                "DolarApi",
+                rates.tarjeta?.updatedAt ?? dolarApiTimestamp
+              )
+            : null,
+          freshnessBadge: null,
+          variation: null,
+          sparkline7d: EMPTY_SPARKLINE,
+        },
+      ],
+    };
+  }, [exchange, hasLoaded, rates]);
+
+  const quoteItems: QuoteViewItem[] = useMemo(
+    () =>
+      quoteMeta.specs.map((spec) => {
+        const cellLoading = spec.id === "crypto" ? loading : isBaseLoading;
+        return {
+          id: spec.id,
+          label: spec.label,
+          color: spec.color,
+          subtitle: spec.subtitle,
+          sell: formatConvertedCell(
+            spec.sellValue,
+            amount,
+            direction,
+            cellLoading,
+            spec.isAvailable
+          ),
+          buy: formatConvertedCell(
+            spec.buyValue,
+            amount,
+            direction,
+            cellLoading,
+            spec.isAvailable
+          ),
+          updatedAtLabel: spec.updatedAtLabel,
+          updatedAtTitle: spec.updatedAtTitle,
+          freshnessBadge: spec.freshnessBadge,
+          variation: spec.variation,
+          sparkline7d: spec.sparkline7d,
+        };
+      }),
+    [amount, direction, isBaseLoading, loading, quoteMeta.specs]
+  );
+
+  const { brecha, freshnessParts } = quoteMeta;
 
   const sortedCryptoExchanges = useMemo(
     () => sortCryptoExchangesBySpread(rates.cryptoExchanges),
@@ -672,7 +635,7 @@ export default function Today({
                     component="strong"
                     sx={{ color: "#ffffff", fontWeight: 600 }}
                   >
-                    {percentFormatter.format(brecha)}%
+                    {formatPercentAr(brecha)}
                   </Box>
                 </Typography>
               ) : null}

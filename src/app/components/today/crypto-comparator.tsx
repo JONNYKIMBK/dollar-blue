@@ -1,26 +1,20 @@
 "use client";
 
+import { memo } from "react";
 import { Box, Button, Typography } from "@mui/material";
 import {
+  QUOTE_COLORS,
   type CryptoExchangeHighlights,
   type CryptoExchangeId,
   type CryptoExchangeQuote,
   calculateCryptoSpreadPercent,
+  formatDecimalAr,
+  formatPercentAr,
 } from "@/lib/currency";
 import { SURFACE_COLORS } from "@/lib/layout";
 
-const BEST_SELL_COLOR = "#4ade80";
-const BEST_BUY_COLOR = "#6ea8fe";
-
-const amountFormatter = new Intl.NumberFormat("es-AR", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-const spreadPercentFormatter = new Intl.NumberFormat("es-AR", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const BEST_SELL_COLOR = QUOTE_COLORS.oficial;
+const BEST_BUY_COLOR = QUOTE_COLORS.blue;
 
 function formatUnitArs(
   value: number,
@@ -33,7 +27,7 @@ function formatUnitArs(
   if (!isAvailable || value <= 0) {
     return "N/D";
   }
-  return `$\u00A0${amountFormatter.format(value)}`;
+  return `$\u00A0${formatDecimalAr(value)}`;
 }
 
 function formatSpreadPercent(
@@ -52,7 +46,67 @@ function formatSpreadPercent(
   if (spread === null) {
     return "—";
   }
-  return `${spreadPercentFormatter.format(spread)}%`;
+  return formatPercentAr(spread, 2);
+}
+
+interface PriceCellProps {
+  value: number;
+  isLoading: boolean;
+  isAvailable: boolean;
+  isBest: boolean;
+  bestColor: string;
+  badgeLabel: string;
+  badgeBg: string;
+  badgeTextColor: string;
+}
+
+function PriceCell({
+  value,
+  isLoading,
+  isAvailable,
+  isBest,
+  bestColor,
+  badgeLabel,
+  badgeBg,
+  badgeTextColor,
+}: PriceCellProps) {
+  return (
+    <td
+      style={{
+        color: isBest ? bestColor : "#ffffff",
+        fontWeight: isBest ? 700 : 500,
+      }}
+    >
+      <Box
+        sx={{
+          display: "inline-flex",
+          flexDirection: { xs: "column-reverse", sm: "row" },
+          alignItems: { xs: "flex-end", sm: "center" },
+          justifyContent: "flex-end",
+          gap: { xs: 0.25, sm: 0.75 },
+        }}
+      >
+        {isBest ? (
+          <Box
+            component="span"
+            sx={{
+              px: 0.65,
+              py: 0.15,
+              borderRadius: 1,
+              fontSize: { xs: "0.65rem", sm: "0.7rem" },
+              lineHeight: 1.3,
+              fontWeight: 600,
+              backgroundColor: badgeBg,
+              color: badgeTextColor,
+            }}
+          >
+            {badgeLabel}
+          </Box>
+        ) : null}
+        <span>{formatUnitArs(value, isLoading, isAvailable)}</span>
+      </Box>
+    </td>
+  );
 }
 
 interface CryptoComparatorProps {
@@ -64,7 +118,7 @@ interface CryptoComparatorProps {
   onSelectExchange: (exchange: CryptoExchangeId) => void;
 }
 
-export default function CryptoComparator({
+const CryptoComparator = memo(function CryptoComparator({
   exchanges,
   highlights,
   selectedExchange,
@@ -234,88 +288,26 @@ export default function CryptoComparator({
                       ) : null}
                     </Box>
                   </th>
-                  <td
-                    style={{
-                      color: isBestSell ? BEST_SELL_COLOR : "#ffffff",
-                      fontWeight: isBestSell ? 700 : 500,
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        display: "inline-flex",
-                        flexDirection: { xs: "column-reverse", sm: "row" },
-                        alignItems: { xs: "flex-end", sm: "center" },
-                        justifyContent: "flex-end",
-                        gap: { xs: 0.25, sm: 0.75 },
-                      }}
-                    >
-                      {isBestSell ? (
-                        <Box
-                          component="span"
-                          sx={{
-                            px: 0.65,
-                            py: 0.15,
-                            borderRadius: 1,
-                            fontSize: { xs: "0.65rem", sm: "0.7rem" },
-                            lineHeight: 1.3,
-                            fontWeight: 600,
-                            backgroundColor: "#14532d",
-                            color: "#dcfce7",
-                          }}
-                        >
-                          Mejor venta
-                        </Box>
-                      ) : null}
-                      <span>
-                        {formatUnitArs(
-                          item.value_sell,
-                          isLoading,
-                          hasLoaded && item.available
-                        )}
-                      </span>
-                    </Box>
-                  </td>
-                  <td
-                    style={{
-                      color: isBestBuy ? BEST_BUY_COLOR : "#ffffff",
-                      fontWeight: isBestBuy ? 700 : 500,
-                    }}
-                  >
-                    <Box
-                      sx={{
-                        display: "inline-flex",
-                        flexDirection: { xs: "column-reverse", sm: "row" },
-                        alignItems: { xs: "flex-end", sm: "center" },
-                        justifyContent: "flex-end",
-                        gap: { xs: 0.25, sm: 0.75 },
-                      }}
-                    >
-                      {isBestBuy ? (
-                        <Box
-                          component="span"
-                          sx={{
-                            px: 0.65,
-                            py: 0.15,
-                            borderRadius: 1,
-                            fontSize: { xs: "0.65rem", sm: "0.7rem" },
-                            lineHeight: 1.3,
-                            fontWeight: 600,
-                            backgroundColor: "#1e3a8a",
-                            color: "#dbeafe",
-                          }}
-                        >
-                          Mejor compra
-                        </Box>
-                      ) : null}
-                      <span>
-                        {formatUnitArs(
-                          item.value_buy,
-                          isLoading,
-                          hasLoaded && item.available
-                        )}
-                      </span>
-                    </Box>
-                  </td>
+                  <PriceCell
+                    value={item.value_sell}
+                    isLoading={isLoading}
+                    isAvailable={hasLoaded && item.available}
+                    isBest={isBestSell}
+                    bestColor={BEST_SELL_COLOR}
+                    badgeLabel="Mejor venta"
+                    badgeBg="#14532d"
+                    badgeTextColor="#dcfce7"
+                  />
+                  <PriceCell
+                    value={item.value_buy}
+                    isLoading={isLoading}
+                    isAvailable={hasLoaded && item.available}
+                    isBest={isBestBuy}
+                    bestColor={BEST_BUY_COLOR}
+                    badgeLabel="Mejor compra"
+                    badgeBg="#1e3a8a"
+                    badgeTextColor="#dbeafe"
+                  />
                   <td style={{ color: "#c8ced8" }}>
                     {formatSpreadPercent(
                       item.value_sell,
@@ -332,4 +324,6 @@ export default function CryptoComparator({
       </Box>
     </Box>
   );
-}
+});
+
+export default CryptoComparator;

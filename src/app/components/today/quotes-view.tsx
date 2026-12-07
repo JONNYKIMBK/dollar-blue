@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import { Box, Typography } from "@mui/material";
 import type { SparklinePoint, VariationDirection } from "@/lib/currency";
 import { SURFACE_COLORS } from "@/lib/layout";
@@ -65,7 +66,7 @@ const srOnlySx = {
   border: 0,
 } as const;
 
-export default function QuotesView({
+const QuotesView = memo(function QuotesView({
   quoteItems,
   regionLabel,
 }: QuotesViewProps) {
@@ -474,4 +475,6 @@ export default function QuotesView({
       </Box>
     </>
   );
-}
+});
+
+export default QuotesView;

@@ -1,17 +1,23 @@
 import { ImageResponse } from "next/og";
 import type { ReactElement } from "react";
 import {
-  ALLOWED_EXCHANGES,
+  QUOTE_COLORS,
+  QUOTE_DEFINITIONS,
   type BluelyticsQuote,
   type CryptoExchangeId,
   type CryptoExchangeQuote,
   type DolarApiRates,
+  type QuoteId,
   type QuoteRate,
   calculateBrechaPercent,
   createUnavailableCryptoExchanges,
   findBestCryptoExchanges,
+  formatDecimalAr,
   formatLastUpdateArt,
+  formatPercentAr,
+  isPositiveFiniteNumber,
   logApiError,
+  parseAllowedExchange,
   pickLatestTimestamp,
   serializeError,
   sortCryptoExchangesBySpread,
@@ -19,6 +25,7 @@ import {
 import { SURFACE_COLORS } from "@/lib/layout";
 import { AUTHOR_ATTRIBUTION, SITE_BRAND } from "@/lib/site";
 import {
+  TODAY_CACHE_CONTROL,
   type NormalizedLatestQuote,
   type ServiceResult,
   getBluelyticsLatest,
@@ -33,27 +40,8 @@ export const SHARE_CARD_ALT =
 export const SHARE_CARD_BRAND = SITE_BRAND;
 export const SHARE_CARD_AUTHOR = AUTHOR_ATTRIBUTION;
 
-const QUOTE_COLORS = {
-  oficial: "#4ade80",
-  blue: "#6ea8fe",
-  crypto: "#facc15",
-  mep: "#c084fc",
-  ccl: "#fb923c",
-  tarjeta: "#f472b6",
-} as const;
-
-const amountFormatter = new Intl.NumberFormat("es-AR", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-const percentFormatter = new Intl.NumberFormat("es-AR", {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
-
 export interface ShareCardQuoteItem {
-  id: "oficial" | "blue" | "crypto" | "mep" | "ccl" | "tarjeta";
+  id: QuoteId;
   label: string;
   color: string;
   subtitle: string | null;
@@ -70,19 +58,10 @@ export interface ShareCardData {
 }
 
 function formatArsValue(value: number | null | undefined): string | null {
-  if (value === null || value === undefined || !Number.isFinite(value) || value <= 0) {
+  if (!isPositiveFiniteNumber(value)) {
     return null;
   }
-  return `$ ${amountFormatter.format(value)}`;
-}
-
-function resolveOptionalExchange(
-  rawExchange?: string | null
-): CryptoExchangeId | null {
-  if (rawExchange && ALLOWED_EXCHANGES.has(rawExchange)) {
-    return rawExchange as CryptoExchangeId;
-  }
-  return null;
+  return `$ ${formatDecimalAr(value)}`;
 }
 
 function selectBestCryptoExchange(
@@ -103,10 +82,7 @@ function selectBestCryptoExchange(
 
   return (
     sorted.find(
-      (item) =>
-        item.available &&
-        Number.isFinite(item.value_sell) &&
-        item.value_sell > 0
+      (item) => item.available && isPositiveFiniteNumber(item.value_sell)
     ) ?? null
   );
 }
@@ -120,8 +96,7 @@ function selectCryptoExchangeForCard(
       (item) =>
         item.exchange === preferredExchange &&
         item.available &&
-        Number.isFinite(item.value_sell) &&
-        item.value_sell > 0
+        isPositiveFiniteNumber(item.value_sell)
     );
     if (preferred) {
       return preferred;
@@ -179,8 +154,7 @@ export function buildShareCardData(params: {
     latest.oficial.value_sell,
     latest.blue.value_sell
   );
-  const brechaLabel =
-    brecha !== null ? `${percentFormatter.format(brecha)}%` : null;
+  const brechaLabel = brecha !== null ? formatPercentAr(brecha) : null;
 
   const latestTimestamp = pickLatestTimestamp([
     latest.lastUpdate,
@@ -256,7 +230,7 @@ export async function getShareCardData(
   logRoute = "/api/share-card",
   rawExchange?: string | null
 ): Promise<ServiceResult<ShareCardData>> {
-  const preferredExchange = resolveOptionalExchange(rawExchange);
+  const preferredExchange = parseAllowedExchange(rawExchange);
   const [bluelyticsResult, criptoAllResult, dolarApiResult] =
     await Promise.allSettled([
       getBluelyticsLatest(),
@@ -424,6 +398,58 @@ function QuoteCardTile({ item }: { item: ShareCardQuoteItem }) {
   );
 }
 
+function ShareCardBrand({
+  size = "compact",
+}: {
+  size?: "compact" | "featured";
+}) {
+  const isFeatured = size === "featured";
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        gap: isFeatured ? 12 : 10,
+      }}
+    >
+      {isFeatured ? (
+        <div
+          style={{
+            width: 14,
+            height: 14,
+            borderRadius: 9999,
+            backgroundColor: QUOTE_COLORS.blue,
+          }}
+        />
+      ) : null}
+      <span
+        style={{
+          fontSize: isFeatured ? 22 : 18,
+          fontWeight: 700,
+          color: QUOTE_COLORS.blue,
+          ...(isFeatured ? {} : { letterSpacing: "-0.01em" }),
+        }}
+      >
+        {SHARE_CARD_BRAND}
+      </span>
+      <span style={{ fontSize: isFeatured ? 18 : 16, color: "#64748b" }}>
+        ·
+      </span>
+      <span
+        style={{
+          fontSize: isFeatured ? 18 : 16,
+          fontWeight: 500,
+          color: "#9aa4b2",
+        }}
+      >
+        {SHARE_CARD_AUTHOR}
+      </span>
+    </div>
+  );
+}
+
+const SHARE_CARD_BACKGROUND = `linear-gradient(135deg, ${SURFACE_COLORS.pageBg} 0%, #1b1e25 55%, ${SURFACE_COLORS.pageBg} 100%)`;
+
 export function buildShareCardElement(data: ShareCardData): ReactElement {
   const topRow = data.quotes.slice(0, 3);
   const bottomRow = data.quotes.slice(3, 6);
@@ -436,8 +462,7 @@ export function buildShareCardElement(data: ShareCardData): ReactElement {
         justifyContent: "space-between",
         width: "100%",
         height: "100%",
-        background:
-          "linear-gradient(135deg, #14161a 0%, #1b1e25 55%, #14161a 100%)",
+        background: SHARE_CARD_BACKGROUND,
         color: "#ffffff",
         padding: "40px 48px",
         fontFamily: "sans-serif",
@@ -534,34 +559,7 @@ export function buildShareCardElement(data: ShareCardData): ReactElement {
             ? `Actualizado: ${data.updatedAtLabel}`
             : "Cotizaciones actualizadas · ART"}
         </span>
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-          }}
-        >
-          <span
-            style={{
-              fontSize: 18,
-              fontWeight: 700,
-              color: "#6ea8fe",
-              letterSpacing: "-0.01em",
-            }}
-          >
-            {SHARE_CARD_BRAND}
-          </span>
-          <span style={{ fontSize: 16, color: "#64748b" }}>·</span>
-          <span
-            style={{
-              fontSize: 16,
-              fontWeight: 500,
-              color: "#9aa4b2",
-            }}
-          >
-            {SHARE_CARD_AUTHOR}
-          </span>
-        </div>
+        <ShareCardBrand />
       </div>
     </div>
   );
@@ -587,48 +585,13 @@ export function buildShareCardFallbackElement(): ReactElement {
         justifyContent: "space-between",
         width: "100%",
         height: "100%",
-        background:
-          "linear-gradient(135deg, #14161a 0%, #1b1e25 55%, #14161a 100%)",
+        background: SHARE_CARD_BACKGROUND,
         color: "#ffffff",
         padding: "56px 64px",
         fontFamily: "sans-serif",
       }}
     >
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-        }}
-      >
-        <div
-          style={{
-            width: 14,
-            height: 14,
-            borderRadius: 9999,
-            backgroundColor: QUOTE_COLORS.blue,
-          }}
-        />
-        <span
-          style={{
-            fontSize: 22,
-            fontWeight: 700,
-            color: "#6ea8fe",
-          }}
-        >
-          {SHARE_CARD_BRAND}
-        </span>
-        <span style={{ fontSize: 18, color: "#64748b" }}>·</span>
-        <span
-          style={{
-            fontSize: 18,
-            fontWeight: 500,
-            color: "#9aa4b2",
-          }}
-        >
-          {SHARE_CARD_AUTHOR}
-        </span>
-      </div>
+      <ShareCardBrand size="featured" />
 
       <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
         <span
@@ -660,16 +623,7 @@ export function buildShareCardFallbackElement(): ReactElement {
           gap: 14,
         }}
       >
-        {(
-          [
-            ["Oficial", QUOTE_COLORS.oficial],
-            ["Blue", QUOTE_COLORS.blue],
-            ["Cripto", QUOTE_COLORS.crypto],
-            ["MEP", QUOTE_COLORS.mep],
-            ["CCL", QUOTE_COLORS.ccl],
-            ["Tarjeta", QUOTE_COLORS.tarjeta],
-          ] as const
-        ).map(([label, color]) => (
+        {QUOTE_DEFINITIONS.map(({ label, color }) => (
           <div
             key={label}
             style={{
@@ -707,5 +661,20 @@ export function renderShareCardFallbackImage(
     width: SHARE_CARD_WIDTH,
     height: SHARE_CARD_HEIGHT,
     headers,
+  });
+}
+
+export async function renderSocialCardResponse(
+  logRoute: string
+): Promise<ImageResponse> {
+  const result = await getShareCardData(logRoute);
+  if (!result.ok) {
+    return renderShareCardFallbackImage({
+      "Cache-Control": "no-store",
+    });
+  }
+
+  return renderShareCardImage(result.data, {
+    "Cache-Control": TODAY_CACHE_CONTROL,
   });
 }

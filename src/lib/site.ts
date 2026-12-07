@@ -1,4 +1,5 @@
 export const SITE_BRAND = "dollar-blue.vercel.app";
+export const SITE_URL = `https://${SITE_BRAND}`;
 export const AUTHOR_NAME = "Jonathan Kim";
 export const AUTHOR_ATTRIBUTION = `por ${AUTHOR_NAME}`;
 
