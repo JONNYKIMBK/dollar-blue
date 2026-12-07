@@ -15,11 +15,15 @@ import {
   type GraphDataRow,
   type GraphPoint,
   type GraphTableRow,
+  type QuoteInsight,
+  type QuoteInsights,
   type QuoteRate,
   type SourceTimestamps,
+  type SparklinePoint,
   type TodayRates,
   UPSTREAM_TIMEOUT_MS,
   calculateBrechaPercent,
+  calculateDailyVariation,
   createUnavailableCryptoExchanges,
   formatArtDate,
   formatUtcDate,
@@ -856,6 +860,209 @@ function selectCryptoQuote(
   };
 }
 
+const SPARKLINE_DAYS = 7;
+
+interface SeriesEntry {
+  date: string;
+  value: number;
+}
+
+function resolveIsoDateFromTimestamp(
+  timestamp: string | null | undefined
+): string | null {
+  if (!timestamp) {
+    return null;
+  }
+  const parsed = new Date(timestamp);
+  if (Number.isNaN(parsed.getTime())) {
+    return null;
+  }
+  const formatted = formatArtDate(parsed);
+  return isValidIsoDate(formatted) ? formatted : null;
+}
+
+export function extractSparklinePoints(
+  entries: readonly SeriesEntry[],
+  limit = SPARKLINE_DAYS
+): SparklinePoint[] {
+  if (limit <= 0) {
+    return [];
+  }
+
+  const deduped = new Map<string, number>();
+  for (const entry of entries) {
+    if (
+      !isValidIsoDate(entry.date) ||
+      !Number.isFinite(entry.value) ||
+      entry.value <= 0
+    ) {
+      continue;
+    }
+    deduped.set(entry.date, entry.value);
+  }
+
+  return [...deduped.entries()]
+    .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+    .slice(-limit)
+    .map(([date, value]) => ({ date, value }));
+}
+
+function buildSingleQuoteInsight(params: {
+  historicalEntries: readonly SeriesEntry[];
+  liveValue: number | null | undefined;
+  liveUpdatedAt: string | null | undefined;
+  todayArt: string;
+  weekdaysOnly: boolean;
+}): QuoteInsight {
+  const {
+    historicalEntries,
+    liveValue,
+    liveUpdatedAt,
+    todayArt,
+    weekdaysOnly,
+  } = params;
+
+  const deduped = new Map<string, number>();
+  for (const entry of historicalEntries) {
+    if (
+      !isValidIsoDate(entry.date) ||
+      entry.date > todayArt ||
+      !Number.isFinite(entry.value) ||
+      entry.value <= 0
+    ) {
+      continue;
+    }
+    if (weekdaysOnly && !isWeekdayUtc(parseUtcDate(entry.date))) {
+      continue;
+    }
+    deduped.set(entry.date, entry.value);
+  }
+
+  const sortedHistorical: SeriesEntry[] = [...deduped.entries()]
+    .sort(([dateA], [dateB]) => dateA.localeCompare(dateB))
+    .map(([date, value]) => ({ date, value }));
+
+  const latestHistorical = sortedHistorical.at(-1) ?? null;
+  const quoteDate = resolveIsoDateFromTimestamp(liveUpdatedAt);
+  const isTodayWeekday = isWeekdayUtc(parseUtcDate(todayArt));
+
+  const referenceDate =
+    quoteDate &&
+    quoteDate <= todayArt &&
+    (!latestHistorical || latestHistorical.date <= quoteDate)
+      ? quoteDate
+      : weekdaysOnly && !isTodayWeekday
+        ? (latestHistorical?.date ?? todayArt)
+        : todayArt;
+
+  let previousEntry: SeriesEntry | null = null;
+  for (let i = sortedHistorical.length - 1; i >= 0; i--) {
+    const candidate = sortedHistorical[i];
+    if (candidate && candidate.date < referenceDate) {
+      previousEntry = candidate;
+      break;
+    }
+  }
+
+  const hasLiveValue =
+    liveValue !== null &&
+    liveValue !== undefined &&
+    Number.isFinite(liveValue) &&
+    liveValue > 0;
+
+  const variation =
+    hasLiveValue && previousEntry
+      ? calculateDailyVariation(
+          liveValue,
+          previousEntry.value,
+          previousEntry.date
+        )
+      : null;
+
+  const sparklineSource: SeriesEntry[] = [...sortedHistorical];
+  if (
+    hasLiveValue &&
+    (!weekdaysOnly || isWeekdayUtc(parseUtcDate(referenceDate)))
+  ) {
+    sparklineSource.push({ date: referenceDate, value: liveValue });
+  }
+
+  return {
+    variation,
+    previousClose: previousEntry
+      ? { date: previousEntry.date, value: previousEntry.value }
+      : null,
+    sparkline7d: extractSparklinePoints(sparklineSource, SPARKLINE_DAYS),
+  };
+}
+
+export function buildQuoteInsights(params: {
+  index: HistoricalIndex;
+  cryptoIndex?: DailyQuoteIndex;
+  mepIndex?: DailyQuoteIndex;
+  todayArt: string;
+  todayLatest: NormalizedLatestQuote | null;
+  todayCrypto: BluelyticsQuote | null;
+  cryptoUpdatedAt?: string | null;
+  todayMep: QuoteRate | null;
+}): QuoteInsights {
+  const {
+    index,
+    cryptoIndex = {},
+    mepIndex = {},
+    todayArt,
+    todayLatest,
+    todayCrypto,
+    cryptoUpdatedAt = null,
+    todayMep,
+  } = params;
+
+  const oficialEntries: SeriesEntry[] = [];
+  const blueEntries: SeriesEntry[] = [];
+  for (const [date, quote] of Object.entries(index)) {
+    oficialEntries.push({ date, value: quote.oficial.value_sell });
+    blueEntries.push({ date, value: quote.blue.value_sell });
+  }
+
+  const cryptoEntries: SeriesEntry[] = Object.entries(cryptoIndex).map(
+    ([date, quote]) => ({ date, value: quote.value_sell })
+  );
+  const mepEntries: SeriesEntry[] = Object.entries(mepIndex).map(
+    ([date, quote]) => ({ date, value: quote.value_sell })
+  );
+
+  return {
+    oficial: buildSingleQuoteInsight({
+      historicalEntries: oficialEntries,
+      liveValue: todayLatest?.oficial.value_sell ?? null,
+      liveUpdatedAt: todayLatest?.lastUpdate ?? null,
+      todayArt,
+      weekdaysOnly: true,
+    }),
+    blue: buildSingleQuoteInsight({
+      historicalEntries: blueEntries,
+      liveValue: todayLatest?.blue.value_sell ?? null,
+      liveUpdatedAt: todayLatest?.lastUpdate ?? null,
+      todayArt,
+      weekdaysOnly: true,
+    }),
+    crypto: buildSingleQuoteInsight({
+      historicalEntries: cryptoEntries,
+      liveValue: todayCrypto?.value_sell ?? null,
+      liveUpdatedAt: cryptoUpdatedAt,
+      todayArt,
+      weekdaysOnly: false,
+    }),
+    mep: buildSingleQuoteInsight({
+      historicalEntries: mepEntries,
+      liveValue: todayMep?.value_sell ?? null,
+      liveUpdatedAt: todayMep?.updatedAt ?? null,
+      todayArt,
+      weekdaysOnly: true,
+    }),
+  };
+}
+
 function buildSourceTimestamps(
   bluelyticsLastUpdate: string | null,
   cryptoUpdatedAt: string | null,
@@ -874,16 +1081,26 @@ function buildSourceTimestamps(
 
 export async function getTodayRates(
   rawExchange?: string | null,
-  logRoute = "/api/today"
+  logRoute = "/api/today",
+  todayArt = formatArtDate(new Date())
 ): Promise<ServiceResult<TodayRates>> {
   const exchange = resolveExchange(rawExchange);
 
-  const [bluelyticsResult, criptoAllResult, dolarApiResult] =
-    await Promise.allSettled([
-      getBluelyticsLatest(),
-      getCriptoYaAllQuotes(),
-      getDolarApiDolares(),
-    ]);
+  const [
+    bluelyticsResult,
+    criptoAllResult,
+    dolarApiResult,
+    indexResult,
+    criptoHistoryResult,
+    mepHistoryResult,
+  ] = await Promise.allSettled([
+    getBluelyticsLatest(),
+    getCriptoYaAllQuotes(),
+    getDolarApiDolares(),
+    getHistoricalIndex(),
+    getArgentinaDatosCriptoHistory(),
+    getArgentinaDatosMepHistory(),
+  ]);
 
   if (bluelyticsResult.status !== "fulfilled") {
     logApiError(logRoute, "Failed to fetch Bluelytics latest quotes", {
@@ -918,6 +1135,36 @@ export async function getTodayRates(
     });
   }
 
+  let historicalIndex: HistoricalIndex = {};
+  if (indexResult.status === "fulfilled") {
+    historicalIndex = indexResult.value;
+  } else {
+    logApiError(logRoute, "Failed to fetch Bluelytics historical data", {
+      exchange,
+      error: serializeError(indexResult.reason),
+    });
+  }
+
+  let cryptoIndex: DailyQuoteIndex = {};
+  if (criptoHistoryResult.status === "fulfilled") {
+    cryptoIndex = criptoHistoryResult.value;
+  } else {
+    logApiError(logRoute, "Failed to fetch ArgentinaDatos cripto history", {
+      exchange,
+      error: serializeError(criptoHistoryResult.reason),
+    });
+  }
+
+  let mepIndex: DailyQuoteIndex = {};
+  if (mepHistoryResult.status === "fulfilled") {
+    mepIndex = mepHistoryResult.value;
+  } else {
+    logApiError(logRoute, "Failed to fetch ArgentinaDatos bolsa history", {
+      exchange,
+      error: serializeError(mepHistoryResult.reason),
+    });
+  }
+
   const { crypto, cryptoAvailable, cryptoUpdatedAt } = selectCryptoQuote(
     cryptoExchanges,
     exchange
@@ -927,6 +1174,16 @@ export async function getTodayRates(
     cryptoUpdatedAt,
     dolarApiRates
   );
+  const insights = buildQuoteInsights({
+    index: historicalIndex,
+    cryptoIndex,
+    mepIndex,
+    todayArt,
+    todayLatest: bluelyticsResult.value,
+    todayCrypto: cryptoAvailable ? crypto : null,
+    cryptoUpdatedAt,
+    todayMep: dolarApiRates.mep,
+  });
 
   return {
     ok: true,
@@ -942,6 +1199,7 @@ export async function getTodayRates(
       cryptoAvailable,
       lastUpdate: bluelyticsResult.value.lastUpdate,
       sourceTimestamps,
+      insights,
     },
   };
 }
@@ -1217,6 +1475,8 @@ export async function getInitialDashboardData(
 
   let todayRates: TodayRates | null = null;
   if (todayLatest) {
+    const historicalIndex =
+      indexResult.status === "fulfilled" ? indexResult.value : {};
     todayRates = {
       oficial: todayLatest.oficial,
       blue: todayLatest.blue,
@@ -1233,6 +1493,16 @@ export async function getInitialDashboardData(
         cryptoUpdatedAt,
         dolarApiRates
       ),
+      insights: buildQuoteInsights({
+        index: historicalIndex,
+        cryptoIndex,
+        mepIndex,
+        todayArt,
+        todayLatest,
+        todayCrypto: cryptoAvailable ? crypto : null,
+        cryptoUpdatedAt,
+        todayMep: dolarApiRates.mep,
+      }),
     };
   } else if (latestResult.status === "rejected") {
     logApiError("/", "Failed to fetch initial Bluelytics latest quotes", {
