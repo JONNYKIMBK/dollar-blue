@@ -31,11 +31,10 @@ import {
   type GraphTableRow,
   computePresetDateRange,
   formatArtDate,
-  isDefaultGraphQuotes,
   mapGraphTableToPoints,
 } from "@/lib/currency";
 import { DASHBOARD_MAX_WIDTH, SURFACE_COLORS } from "@/lib/layout";
-import { updateQueryParams } from "@/lib/url-state";
+import { updatePreferencesCookie } from "@/lib/preferences";
 
 const CHART_HEIGHT = 360;
 
@@ -158,11 +157,7 @@ export default function Graph({
     setActivePreset(null);
     setStartDate(nextStart);
     setShouldFetch(true);
-    updateQueryParams({
-      range: null,
-      start: nextStart || null,
-      end: endDate || null,
-    });
+    updatePreferencesCookie({ range: null });
   };
 
   const handleEndDateChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -170,11 +165,7 @@ export default function Graph({
     setActivePreset(null);
     setEndDate(nextEnd);
     setShouldFetch(true);
-    updateQueryParams({
-      range: null,
-      start: startDate || null,
-      end: nextEnd || null,
-    });
+    updatePreferencesCookie({ range: null });
   };
 
   const handlePresetChange = (
@@ -192,11 +183,7 @@ export default function Graph({
     setEndDate(range.endDate);
     setFetchError("");
     setShouldFetch(true);
-    updateQueryParams({
-      range: nextPreset,
-      start: null,
-      end: null,
-    });
+    updatePreferencesCookie({ range: nextPreset });
   };
 
   const handleSeriesChange = (
@@ -208,9 +195,7 @@ export default function Graph({
     }
     track("graph_series_change", { series: nextSeries });
     setSeries(nextSeries);
-    updateQueryParams({
-      series: nextSeries === "sell" ? null : nextSeries,
-    });
+    updatePreferencesCookie({ series: nextSeries });
   };
 
   const handleQuotesChange = (
@@ -226,9 +211,7 @@ export default function Graph({
     );
     track("graph_quotes_change", { quotes: ordered.join(",") });
     setSelectedQuotes(ordered);
-    updateQueryParams({
-      quotes: isDefaultGraphQuotes(ordered) ? null : ordered.join(","),
-    });
+    updatePreferencesCookie({ quotes: ordered });
   };
 
   const handleReset = () => {
@@ -238,7 +221,7 @@ export default function Graph({
     setStartDate("");
     setEndDate("");
     setFetchError("");
-    updateQueryParams({ range: null, start: null, end: null });
+    updatePreferencesCookie({ range: null });
     if (hadDates) {
       setShouldFetch(true);
     } else if (fetchError) {
