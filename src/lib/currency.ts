@@ -48,6 +48,29 @@ const ALLOWED_GRAPH_QUOTES: ReadonlySet<string> = new Set(
 
 export type ConversionDirection = "usd-to-ars" | "ars-to-usd";
 
+export type VariationDirection = "up" | "down" | "flat";
+
+export interface DailyVariation {
+  previousClose: number;
+  previousDate: string;
+  deltaArs: number;
+  deltaPercent: number;
+  direction: VariationDirection;
+}
+
+export interface SparklinePoint {
+  date: string;
+  value: number;
+}
+
+export interface QuoteInsight {
+  variation: DailyVariation | null;
+  previousClose?: SparklinePoint | null;
+  sparkline7d: SparklinePoint[];
+}
+
+export type QuoteInsights = Partial<Record<GraphQuoteId, QuoteInsight>>;
+
 export interface BluelyticsQuote {
   value_sell: number;
   value_buy: number;
@@ -135,6 +158,7 @@ export interface TodayRates {
   cryptoAvailable: boolean;
   lastUpdate: string | null;
   sourceTimestamps?: SourceTimestamps;
+  insights?: QuoteInsights;
 }
 
 export type GraphDataRow = [
@@ -517,6 +541,52 @@ export function calculateCryptoSpreadPercent(
     return null;
   }
   return ((valueSell - valueBuy) / valueBuy) * 100;
+}
+
+export function calculateDailyVariation(
+  currentValue: number | null | undefined,
+  previousClose: number | null | undefined,
+  previousDate: string | null | undefined
+): DailyVariation | null {
+  if (
+    currentValue === null ||
+    currentValue === undefined ||
+    previousClose === null ||
+    previousClose === undefined ||
+    !previousDate ||
+    !isValidIsoDate(previousDate) ||
+    !Number.isFinite(currentValue) ||
+    !Number.isFinite(previousClose) ||
+    currentValue <= 0 ||
+    previousClose <= 0
+  ) {
+    return null;
+  }
+
+  const rawDeltaArs = currentValue - previousClose;
+  const roundedDeltaArs = Math.round(rawDeltaArs * 100) / 100;
+
+  if (Math.abs(roundedDeltaArs) < 0.005) {
+    return {
+      previousClose,
+      previousDate,
+      deltaArs: 0,
+      deltaPercent: 0,
+      direction: "flat",
+    };
+  }
+
+  const rawDeltaPercent = (rawDeltaArs / previousClose) * 100;
+  const deltaArs = Object.is(roundedDeltaArs, -0) ? 0 : roundedDeltaArs;
+  const deltaPercent = Object.is(rawDeltaPercent, -0) ? 0 : rawDeltaPercent;
+
+  return {
+    previousClose,
+    previousDate,
+    deltaArs,
+    deltaPercent,
+    direction: deltaArs > 0 ? "up" : "down",
+  };
 }
 
 export function normalizeIsoTimestamp(value: unknown): string | null {

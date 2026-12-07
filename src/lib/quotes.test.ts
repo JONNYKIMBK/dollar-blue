@@ -7,6 +7,8 @@ import {
   buildArgentinaDatosIndex,
   buildHistoricalIndex,
   buildHistoricalPoints,
+  buildQuoteInsights,
+  extractSparklinePoints,
   getArgentinaDatosCriptoHistory,
   getArgentinaDatosMepHistory,
   getBluelyticsLatest,
@@ -414,6 +416,164 @@ describe("quotes data layer", () => {
         error: "La fecha inicial debe ser anterior o igual a la fecha final.",
       });
     });
+
+    it("extracts up to 7 sorted, deduplicated positive sparkline points", () => {
+      const points = extractSparklinePoints([
+        { date: "2026-03-09", value: 1220 },
+        { date: "2026-03-01", value: 1100 },
+        { date: "2026-03-02", value: 1110 },
+        { date: "2026-03-03", value: 1120 },
+        { date: "2026-03-04", value: 1130 },
+        { date: "2026-03-05", value: 1140 },
+        { date: "2026-03-06", value: 1150 },
+        { date: "2026-03-07", value: 1160 },
+        { date: "2026-03-08", value: 1170 },
+        { date: "2026-03-09", value: 1230 },
+        { date: "2026-03-10", value: 0 },
+        { date: "invalid", value: 1200 },
+      ]);
+
+      expect(points).toEqual([
+        { date: "2026-03-03", value: 1120 },
+        { date: "2026-03-04", value: 1130 },
+        { date: "2026-03-05", value: 1140 },
+        { date: "2026-03-06", value: 1150 },
+        { date: "2026-03-07", value: 1160 },
+        { date: "2026-03-08", value: 1170 },
+        { date: "2026-03-09", value: 1230 },
+      ]);
+      expect(extractSparklinePoints([], 7)).toEqual([]);
+      expect(extractSparklinePoints([{ date: "2026-03-09", value: 1200 }], 0)).toEqual([]);
+    });
+
+    it("computes weekday and weekend daily variations and degrades cleanly when history is missing", () => {
+      const weekendInsights = buildQuoteInsights({
+        index: {
+          "2026-03-05": {
+            oficial: { value_sell: 1030, value_buy: 990 },
+            blue: { value_sell: 1230, value_buy: 1210 },
+          },
+          "2026-03-06": {
+            oficial: { value_sell: 1050, value_buy: 1010 },
+            blue: { value_sell: 1220, value_buy: 1200 },
+          },
+        },
+        cryptoIndex: {
+          "2026-03-06": { value_sell: 1215, value_buy: 1200 },
+          "2026-03-07": { value_sell: 1225, value_buy: 1210 },
+        },
+        mepIndex: {
+          "2026-03-05": { value_sell: 1255, value_buy: 1240 },
+          "2026-03-06": { value_sell: 1255, value_buy: 1240 },
+        },
+        todayArt: "2026-03-08",
+        todayLatest: {
+          oficial: { value_sell: 1050, value_buy: 1010 },
+          blue: { value_sell: 1220, value_buy: 1200 },
+          lastUpdate: "2026-03-06T18:00:00-03:00",
+        },
+        todayCrypto: { value_sell: 1210, value_buy: 1190 },
+        cryptoUpdatedAt: "2026-03-08T17:00:00-03:00",
+        todayMep: {
+          value_sell: 1255,
+          value_buy: 1240,
+          updatedAt: "2026-03-06T20:30:00.000Z",
+        },
+      });
+
+      expect(weekendInsights.oficial?.variation).toEqual({
+        previousClose: 1030,
+        previousDate: "2026-03-05",
+        deltaArs: 20,
+        deltaPercent: (20 / 1030) * 100,
+        direction: "up",
+      });
+      expect(weekendInsights.blue?.variation).toEqual({
+        previousClose: 1230,
+        previousDate: "2026-03-05",
+        deltaArs: -10,
+        deltaPercent: (-10 / 1230) * 100,
+        direction: "down",
+      });
+      expect(weekendInsights.crypto?.variation).toEqual({
+        previousClose: 1225,
+        previousDate: "2026-03-07",
+        deltaArs: -15,
+        deltaPercent: (-15 / 1225) * 100,
+        direction: "down",
+      });
+      expect(weekendInsights.mep?.variation).toEqual({
+        previousClose: 1255,
+        previousDate: "2026-03-05",
+        deltaArs: 0,
+        deltaPercent: 0,
+        direction: "flat",
+      });
+      expect(weekendInsights.oficial?.sparkline7d).toEqual([
+        { date: "2026-03-05", value: 1030 },
+        { date: "2026-03-06", value: 1050 },
+      ]);
+      expect(weekendInsights.crypto?.sparkline7d).toEqual([
+        { date: "2026-03-06", value: 1215 },
+        { date: "2026-03-07", value: 1225 },
+        { date: "2026-03-08", value: 1210 },
+      ]);
+
+      const degradedInsights = buildQuoteInsights({
+        index: {},
+        cryptoIndex: {},
+        mepIndex: {},
+        todayArt: "2026-03-09",
+        todayLatest: {
+          oficial: { value_sell: 1050, value_buy: 1010 },
+          blue: { value_sell: 1220, value_buy: 1200 },
+          lastUpdate: "2026-03-09T15:00:00-03:00",
+        },
+        todayCrypto: null,
+        todayMep: null,
+      });
+
+      expect(degradedInsights.oficial?.variation).toBeNull();
+      expect(degradedInsights.blue?.variation).toBeNull();
+      expect(degradedInsights.crypto?.variation).toBeNull();
+      expect(degradedInsights.mep?.variation).toBeNull();
+      expect(degradedInsights.crypto?.sparkline7d).toEqual([]);
+      expect(degradedInsights.mep?.sparkline7d).toEqual([]);
+
+      const weekdayHolidayInsights = buildQuoteInsights({
+        index: {
+          "2026-03-05": {
+            oficial: { value_sell: 1030, value_buy: 990 },
+            blue: { value_sell: 1210, value_buy: 1190 },
+          },
+          "2026-03-06": {
+            oficial: { value_sell: 1050, value_buy: 1010 },
+            blue: { value_sell: 1220, value_buy: 1200 },
+          },
+        },
+        cryptoIndex: {
+          "2026-03-08": { value_sell: 1228, value_buy: 1212 },
+        },
+        todayArt: "2026-03-09",
+        todayLatest: {
+          oficial: { value_sell: 1050, value_buy: 1010 },
+          blue: { value_sell: 1220, value_buy: 1200 },
+          lastUpdate: "2026-03-06T18:00:00-03:00",
+        },
+        todayCrypto: null,
+        todayMep: null,
+      });
+
+      expect(weekdayHolidayInsights.oficial?.sparkline7d).toEqual([
+        { date: "2026-03-05", value: 1030 },
+        { date: "2026-03-06", value: 1050 },
+      ]);
+      expect(weekdayHolidayInsights.crypto?.variation).toBeNull();
+      expect(weekdayHolidayInsights.crypto?.previousClose).toEqual({
+        date: "2026-03-08",
+        value: 1228,
+      });
+    });
   });
 
   describe("cached upstream readers", () => {
@@ -587,6 +747,66 @@ describe("quotes data layer", () => {
           bluelytics: "2026-03-09T15:00:00-03:00",
           criptoya: "2026-03-09T16:01:00.000Z",
           dolarApi: "2026-03-09T21:00:00.000Z",
+        },
+        insights: {
+          oficial: {
+            variation: {
+              previousClose: 1000,
+              previousDate: "2026-03-06",
+              deltaArs: 0,
+              deltaPercent: 0,
+              direction: "flat",
+            },
+            previousClose: { date: "2026-03-06", value: 1000 },
+            sparkline7d: [
+              { date: "2026-03-06", value: 1000 },
+              { date: "2026-03-09", value: 1000 },
+            ],
+          },
+          blue: {
+            variation: {
+              previousClose: 1200,
+              previousDate: "2026-03-06",
+              deltaArs: 50,
+              deltaPercent: (50 / 1200) * 100,
+              direction: "up",
+            },
+            previousClose: { date: "2026-03-06", value: 1200 },
+            sparkline7d: [
+              { date: "2026-03-06", value: 1200 },
+              { date: "2026-03-09", value: 1250 },
+            ],
+          },
+          crypto: {
+            variation: {
+              previousClose: 1228,
+              previousDate: "2026-03-08",
+              deltaArs: 552,
+              deltaPercent: (552 / 1228) * 100,
+              direction: "up",
+            },
+            previousClose: { date: "2026-03-08", value: 1228 },
+            sparkline7d: [
+              { date: "2026-03-06", value: 1215 },
+              { date: "2026-03-07", value: 1225 },
+              { date: "2026-03-08", value: 1228 },
+              { date: "2026-03-09", value: 1780 },
+            ],
+          },
+          mep: {
+            variation: {
+              previousClose: 1245,
+              previousDate: "2026-03-06",
+              deltaArs: 10,
+              deltaPercent: (10 / 1245) * 100,
+              direction: "up",
+            },
+            previousClose: { date: "2026-03-06", value: 1245 },
+            sparkline7d: [
+              { date: "2026-03-06", value: 1245 },
+              { date: "2026-03-09", value: 1255 },
+            ],
+          },
         },
       });
       expect(initial.graphPoints).toEqual([

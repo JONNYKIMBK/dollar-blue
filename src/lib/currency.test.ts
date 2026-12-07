@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   calculateBrechaPercent,
   calculateCryptoSpreadPercent,
+  calculateDailyVariation,
   computePresetDateRange,
   convertAmount,
   findBestCryptoExchanges,
@@ -282,6 +283,56 @@ describe("currency helpers", () => {
       expect(calculateCryptoSpreadPercent(1200, 0)).toBeNull();
       expect(calculateCryptoSpreadPercent(-10, 1200)).toBeNull();
       expect(calculateCryptoSpreadPercent(1200, Number.NaN)).toBeNull();
+    });
+
+    it("calculates positive, negative, flat, and invalid daily variations", () => {
+      const up = calculateDailyVariation(1220, 1200, "2026-03-06");
+      expect(up).toEqual({
+        previousClose: 1200,
+        previousDate: "2026-03-06",
+        deltaArs: 20,
+        deltaPercent: (20 / 1200) * 100,
+        direction: "up",
+      });
+
+      const down = calculateDailyVariation(1185, 1200, "2026-03-06");
+      expect(down).toEqual({
+        previousClose: 1200,
+        previousDate: "2026-03-06",
+        deltaArs: -15,
+        deltaPercent: (-15 / 1200) * 100,
+        direction: "down",
+      });
+
+      const flat = calculateDailyVariation(1200, 1200, "2026-03-06");
+      expect(flat).toEqual({
+        previousClose: 1200,
+        previousDate: "2026-03-06",
+        deltaArs: 0,
+        deltaPercent: 0,
+        direction: "flat",
+      });
+
+      const nearZero = calculateDailyVariation(1199.999, 1200, "2026-03-06");
+      expect(nearZero).toEqual({
+        previousClose: 1200,
+        previousDate: "2026-03-06",
+        deltaArs: 0,
+        deltaPercent: 0,
+        direction: "flat",
+      });
+      expect(Object.is(nearZero?.deltaArs, -0)).toBe(false);
+      expect(Object.is(nearZero?.deltaPercent, -0)).toBe(false);
+
+      expect(calculateDailyVariation(1200, 0, "2026-03-06")).toBeNull();
+      expect(calculateDailyVariation(0, 1200, "2026-03-06")).toBeNull();
+      expect(calculateDailyVariation(-10, 1200, "2026-03-06")).toBeNull();
+      expect(calculateDailyVariation(1200, -10, "2026-03-06")).toBeNull();
+      expect(calculateDailyVariation(Number.NaN, 1200, "2026-03-06")).toBeNull();
+      expect(calculateDailyVariation(null, 1200, "2026-03-06")).toBeNull();
+      expect(calculateDailyVariation(1200, null, "2026-03-06")).toBeNull();
+      expect(calculateDailyVariation(1200, 1180, "invalid-date")).toBeNull();
+      expect(calculateDailyVariation(1200, 1180, null)).toBeNull();
     });
 
     it("maps historical table rows into sell, buy, and brecha points", () => {
