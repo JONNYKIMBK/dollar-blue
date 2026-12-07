@@ -127,6 +127,74 @@ describe("buildShareCardData", () => {
     expect(byId.ccl.available).toBe(false);
     expect(byId.tarjeta.available).toBe(false);
   });
+
+  it("uses the requested exchange when available and falls back to best available when unavailable", () => {
+    const baseExchanges = [
+      {
+        exchange: "binance" as const,
+        label: "Binance",
+        value_sell: 1210,
+        value_buy: 1190,
+        available: true,
+        updatedAt: "2026-03-10T18:00:00.000Z",
+      },
+      {
+        exchange: "belo" as const,
+        label: "Belo",
+        value_sell: 1230,
+        value_buy: 1205,
+        available: true,
+        updatedAt: "2026-03-10T18:02:00.000Z",
+      },
+      {
+        exchange: "lemoncash" as const,
+        label: "Lemon",
+        value_sell: 0,
+        value_buy: 0,
+        available: false,
+        updatedAt: null,
+      },
+    ];
+
+    const selectedBelo = buildShareCardData({
+      latest: {
+        oficial: { value_sell: 1050, value_buy: 1010 },
+        blue: { value_sell: 1220, value_buy: 1200 },
+        lastUpdate: "2026-03-10T15:00:00-03:00",
+      },
+      cryptoExchanges: baseExchanges,
+      dolarApiRates: { mep: null, ccl: null, tarjeta: null },
+      exchange: "belo",
+    });
+
+    const beloCrypto = selectedBelo.quotes.find((item) => item.id === "crypto");
+    expect(beloCrypto).toMatchObject({
+      subtitle: "Belo",
+      sell: "$ 1.230,00",
+      buy: "$ 1.205,00",
+      available: true,
+    });
+
+    const unavailableLemon = buildShareCardData({
+      latest: {
+        oficial: { value_sell: 1050, value_buy: 1010 },
+        blue: { value_sell: 1220, value_buy: 1200 },
+        lastUpdate: "2026-03-10T15:00:00-03:00",
+      },
+      cryptoExchanges: baseExchanges,
+      dolarApiRates: { mep: null, ccl: null, tarjeta: null },
+      exchange: "lemoncash",
+    });
+
+    const fallbackCrypto = unavailableLemon.quotes.find(
+      (item) => item.id === "crypto"
+    );
+    expect(fallbackCrypto).toMatchObject({
+      subtitle: "Binance",
+      sell: "$ 1.210,00",
+      available: true,
+    });
+  });
 });
 
 describe("getShareCardData", () => {
@@ -165,6 +233,52 @@ describe("getShareCardData", () => {
       expect(result.data.quotes[3].available).toBe(false);
     }
     expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("propagates requested exchange through getShareCardData and defaults to best exchange when omitted", async () => {
+    const fetchMock = vi.fn((input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("bluelytics")) {
+        return Promise.resolve(
+          jsonResponse({
+            oficial: { value_sell: 1050, value_buy: 1010 },
+            blue: { value_sell: 1220, value_buy: 1200 },
+            last_update: "2026-03-10T15:00:00-03:00",
+          })
+        );
+      }
+      if (url.includes("dolarapi")) {
+        return Promise.resolve(jsonResponse([]));
+      }
+      return Promise.resolve(
+        jsonResponse({
+          binance: { ask: 1210, bid: 1190, time: 1773165600 },
+          belo: { ask: 1230, bid: 1205, time: 1773165660 },
+        })
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const selected = await getShareCardData("/api/share-card", "belo");
+    expect(selected.ok).toBe(true);
+    if (selected.ok) {
+      const crypto = selected.data.quotes.find((item) => item.id === "crypto");
+      expect(crypto).toMatchObject({
+        subtitle: "Belo",
+        sell: "$ 1.230,00",
+        buy: "$ 1.205,00",
+      });
+    }
+
+    const fallback = await getShareCardData("/api/share-card");
+    expect(fallback.ok).toBe(true);
+    if (fallback.ok) {
+      const crypto = fallback.data.quotes.find((item) => item.id === "crypto");
+      expect(crypto).toMatchObject({
+        subtitle: "Binance",
+        sell: "$ 1.210,00",
+      });
+    }
   });
 
   it("returns error result when Bluelytics fails", async () => {

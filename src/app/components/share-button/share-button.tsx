@@ -2,6 +2,7 @@
 
 import { track } from "@vercel/analytics";
 import { useEffect, useRef, useState } from "react";
+import type { CryptoExchangeId } from "@/lib/currency";
 import { shareQuoteCard } from "@/lib/share-card-client";
 import styles from "./share-button.module.css";
 
@@ -33,7 +34,11 @@ const STATUS_ARIA_LABELS: Record<ShareStatus, string> = {
 
 const FEEDBACK_RESET_MS = 2600;
 
-export default function ShareButton() {
+interface ShareButtonProps {
+  exchange?: CryptoExchangeId;
+}
+
+export default function ShareButton({ exchange }: ShareButtonProps) {
   const [status, setStatus] = useState<ShareStatus>("idle");
   const [announcement, setAnnouncement] = useState("");
   const mountedRef = useRef(true);
@@ -74,10 +79,13 @@ export default function ShareButton() {
     setStatus("loading");
     setAnnouncement("Generando imagen de cotizaciones…");
 
-    const result = await shareQuoteCard();
+    const result = await shareQuoteCard({ exchange });
 
     if (result.ok) {
-      track("share_card", { method: result.method });
+      track(
+        "share_card",
+        exchange ? { method: result.method, exchange } : { method: result.method }
+      );
       if (!mountedRef.current) {
         return;
       }

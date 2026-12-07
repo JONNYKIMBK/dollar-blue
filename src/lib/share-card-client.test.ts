@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildShareCardEndpoint,
   buildShareCardFilename,
   shareQuoteCard,
 } from "@/lib/share-card-client";
@@ -28,6 +29,13 @@ describe("buildShareCardFilename", () => {
   });
 });
 
+describe("buildShareCardEndpoint", () => {
+  it("appends exchange query param only when provided", () => {
+    expect(buildShareCardEndpoint()).toBe("/api/share-card");
+    expect(buildShareCardEndpoint("belo")).toBe("/api/share-card?exchange=belo");
+  });
+});
+
 describe("shareQuoteCard", () => {
   it("uses native Web Share API when file sharing is supported", async () => {
     const shareMock = vi.fn(async () => {});
@@ -48,7 +56,12 @@ describe("shareQuoteCard", () => {
 
     expect(result).toEqual({ ok: true, method: "web_share" });
     expect(canShareMock).toHaveBeenCalledTimes(1);
-    expect(shareMock).toHaveBeenCalledTimes(1);
+    expect(shareMock).toHaveBeenCalledWith({
+      files: [expect.any(File)],
+      title: "Cotización del dólar hoy",
+      text: "Cotizaciones del dólar en Argentina",
+      url: "https://dollar-blue.vercel.app",
+    });
     expect(clipboardWriteMock).not.toHaveBeenCalled();
   });
 
@@ -75,6 +88,23 @@ describe("shareQuoteCard", () => {
     });
     const fetchInit = fetchMock.mock.calls[0]?.[1];
     expect(fetchInit?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("requests /api/share-card with the selected exchange query parameter", async () => {
+    const fetchMock = vi.fn<typeof fetch>(async () => createPngResponse());
+
+    const result = await shareQuoteCard({
+      fetchImpl: fetchMock,
+      exchange: "belo",
+      navigatorImpl: {
+        canShare: () => false,
+        clipboard: { write: vi.fn(async () => {}) },
+      },
+      ClipboardItemCtor: FakeClipboardItem as unknown as typeof ClipboardItem,
+    });
+
+    expect(result).toEqual({ ok: true, method: "clipboard" });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/share-card?exchange=belo");
   });
 
   it("stops cleanly without fallback when the user cancels Web Share", async () => {

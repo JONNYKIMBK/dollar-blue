@@ -720,7 +720,7 @@ export default function Today({
             flexShrink: 0,
           }}
         >
-          <ShareButton />
+          <ShareButton exchange={exchange} />
           <Links />
         </Box>
       </Box>

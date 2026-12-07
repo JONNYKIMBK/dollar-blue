@@ -1,6 +1,8 @@
 import { ImageResponse } from "next/og";
 import {
+  ALLOWED_EXCHANGES,
   type BluelyticsQuote,
+  type CryptoExchangeId,
   type CryptoExchangeQuote,
   type DolarApiRates,
   type QuoteRate,
@@ -71,6 +73,15 @@ function formatArsValue(value: number | null | undefined): string | null {
   return `$ ${amountFormatter.format(value)}`;
 }
 
+function resolveOptionalExchange(
+  rawExchange?: string | null
+): CryptoExchangeId | null {
+  if (rawExchange && ALLOWED_EXCHANGES.has(rawExchange)) {
+    return rawExchange as CryptoExchangeId;
+  }
+  return null;
+}
+
 function selectBestCryptoExchange(
   exchanges: CryptoExchangeQuote[]
 ): CryptoExchangeQuote | null {
@@ -95,6 +106,26 @@ function selectBestCryptoExchange(
         item.value_sell > 0
     ) ?? null
   );
+}
+
+function selectCryptoExchangeForCard(
+  exchanges: CryptoExchangeQuote[],
+  preferredExchange?: CryptoExchangeId | null
+): CryptoExchangeQuote | null {
+  if (preferredExchange) {
+    const preferred = exchanges.find(
+      (item) =>
+        item.exchange === preferredExchange &&
+        item.available &&
+        Number.isFinite(item.value_sell) &&
+        item.value_sell > 0
+    );
+    if (preferred) {
+      return preferred;
+    }
+  }
+
+  return selectBestCryptoExchange(exchanges);
 }
 
 function buildRateCard(params: {
@@ -136,9 +167,10 @@ export function buildShareCardData(params: {
   latest: NormalizedLatestQuote;
   cryptoExchanges: CryptoExchangeQuote[];
   dolarApiRates: DolarApiRates;
+  exchange?: CryptoExchangeId | null;
 }): ShareCardData {
-  const { latest, cryptoExchanges, dolarApiRates } = params;
-  const bestCrypto = selectBestCryptoExchange(cryptoExchanges);
+  const { latest, cryptoExchanges, dolarApiRates, exchange } = params;
+  const selectedCrypto = selectCryptoExchangeForCard(cryptoExchanges, exchange);
 
   const brecha = calculateBrechaPercent(
     latest.oficial.value_sell,
@@ -149,7 +181,7 @@ export function buildShareCardData(params: {
 
   const latestTimestamp = pickLatestTimestamp([
     latest.lastUpdate,
-    bestCrypto?.updatedAt,
+    selectedCrypto?.updatedAt,
     dolarApiRates.mep?.updatedAt,
     dolarApiRates.ccl?.updatedAt,
     dolarApiRates.tarjeta?.updatedAt,
@@ -179,11 +211,11 @@ export function buildShareCardData(params: {
       id: "crypto",
       label: "Cripto",
       color: QUOTE_COLORS.crypto,
-      subtitle: bestCrypto ? bestCrypto.label : null,
-      rate: bestCrypto
+      subtitle: selectedCrypto ? selectedCrypto.label : null,
+      rate: selectedCrypto
         ? {
-            value_sell: bestCrypto.value_sell,
-            value_buy: bestCrypto.value_buy,
+            value_sell: selectedCrypto.value_sell,
+            value_buy: selectedCrypto.value_buy,
           }
         : null,
     }),
@@ -218,8 +250,10 @@ export function buildShareCardData(params: {
 }
 
 export async function getShareCardData(
-  logRoute = "/api/share-card"
+  logRoute = "/api/share-card",
+  rawExchange?: string | null
 ): Promise<ServiceResult<ShareCardData>> {
+  const preferredExchange = resolveOptionalExchange(rawExchange);
   const [bluelyticsResult, criptoAllResult, dolarApiResult] =
     await Promise.allSettled([
       getBluelyticsLatest(),
@@ -262,6 +296,7 @@ export async function getShareCardData(
       latest: bluelyticsResult.value,
       cryptoExchanges,
       dolarApiRates,
+      exchange: preferredExchange,
     }),
   };
 }
