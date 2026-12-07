@@ -509,4 +509,58 @@ test.describe("Dólar Blue dashboard", () => {
       )
     ).toEqual([]);
   });
+
+  test("renders minimal attribution footer with safe external links and passes axe audit on desktop and mobile", async ({
+    page,
+  }) => {
+    const expectedFooterLinks = [
+      {
+        name: "Jonathan Kim",
+        href: "https://jonathan-kim-portfolio.vercel.app",
+      },
+      {
+        name: "Código en GitHub",
+        href: "https://github.com/JONNYKIMBK/dollar-blue",
+      },
+      { name: "Bluelytics", href: "https://bluelytics.com.ar" },
+      { name: "CriptoYa", href: "https://criptoya.com" },
+      { name: "DolarApi", href: "https://dolarapi.com" },
+      { name: "ArgentinaDatos", href: "https://argentinadatos.com" },
+    ];
+
+    for (const viewport of [
+      { width: 1280, height: 800 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.goto("/");
+
+      await expect(page.locator("main footer")).toHaveCount(0);
+
+      const footer = page.getByRole("contentinfo");
+      await expect(footer).toBeVisible();
+      await expect(footer).toContainText("Hecho por Jonathan Kim");
+      await expect(footer).toContainText("Cotizaciones a título informativo.");
+
+      for (const { name, href } of expectedFooterLinks) {
+        const link = footer.getByRole("link", { name, exact: true });
+        await expect(link).toBeVisible();
+        await expect(link).toHaveAttribute("href", href);
+        await expect(link).toHaveAttribute("target", "_blank");
+        await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+      }
+
+      const hasHorizontalOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > window.innerWidth
+      );
+      expect(hasHorizontalOverflow).toBe(false);
+
+      const axeResults = await new AxeBuilder({ page }).analyze();
+      expect(
+        axeResults.violations.filter(
+          (v) => v.impact === "critical" || v.impact === "serious"
+        )
+      ).toEqual([]);
+    }
+  });
 });
