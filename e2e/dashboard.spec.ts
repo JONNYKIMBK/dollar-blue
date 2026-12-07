@@ -406,7 +406,7 @@ test.describe("Dólar Blue dashboard", () => {
     page,
     request,
   }) => {
-    const realShareCard = await request.get("/api/share-card");
+    const realShareCard = await request.get("/api/share-card?exchange=belo");
     expect(realShareCard.status()).toBe(200);
     expect(realShareCard.headers()["content-type"]).toContain("image/png");
     const realPngBytes = await realShareCard.body();
@@ -434,9 +434,9 @@ test.describe("Dólar Blue dashboard", () => {
       });
     });
 
-    let shareCardRequests = 0;
-    await page.route("**/api/share-card", async (route) => {
-      shareCardRequests += 1;
+    const shareCardUrls: string[] = [];
+    await page.route("**/api/share-card*", async (route) => {
+      shareCardUrls.push(route.request().url());
       await route.fulfill({
         status: 200,
         contentType: "image/png",
@@ -445,6 +445,13 @@ test.describe("Dólar Blue dashboard", () => {
     });
 
     await page.goto("/");
+
+    const comparatorTable = page.getByRole("table", {
+      name: "Comparador de exchanges cripto USDT a ARS",
+    });
+    await comparatorTable
+      .getByRole("button", { name: "Belo", exact: true })
+      .click();
 
     const shareButton = page.getByRole("button", {
       name: "Compartir cotizaciones como imagen PNG",
@@ -457,7 +464,8 @@ test.describe("Dólar Blue dashboard", () => {
     expect(download.suggestedFilename()).toMatch(
       /^dollar-blue-\d{4}-\d{2}-\d{2}\.png$/
     );
-    expect(shareCardRequests).toBe(1);
+    expect(shareCardUrls).toHaveLength(1);
+    expect(new URL(shareCardUrls[0]).searchParams.get("exchange")).toBe("belo");
     await expect(shareButton).toContainText("Descargada");
 
     const desktopAxe = await new AxeBuilder({ page }).analyze();
@@ -486,6 +494,8 @@ test.describe("Dólar Blue dashboard", () => {
     await expect(mobileShareButton).toBeVisible();
     await mobileShareButton.click();
     await expect(mobileShareButton).toContainText("Compartida");
+    expect(shareCardUrls).toHaveLength(2);
+    expect(new URL(shareCardUrls[1]).searchParams.get("exchange")).toBe("belo");
 
     const hasHorizontalOverflow = await page.evaluate(
       () => document.documentElement.scrollWidth > window.innerWidth

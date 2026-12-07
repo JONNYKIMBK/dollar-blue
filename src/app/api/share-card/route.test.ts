@@ -9,6 +9,7 @@ vi.mock("next/server", async () => {
   };
 });
 
+import { NextRequest } from "next/server";
 import { GET } from "./route";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -92,7 +93,10 @@ describe("GET /api/share-card", () => {
       return Promise.resolve(jsonResponse(SAMPLE_CRIPTOYA_ALL));
     });
 
-    const response = await GET();
+    const request = new NextRequest(
+      "http://localhost:3000/api/share-card?exchange=belo"
+    );
+    const response = await GET(request);
     const bytes = new Uint8Array(await response.arrayBuffer());
 
     expect(response.status).toBe(200);
@@ -117,7 +121,10 @@ describe("GET /api/share-card", () => {
       return Promise.reject(new DOMException("Timed out", "TimeoutError"));
     });
 
-    const response = await GET();
+    const request = new NextRequest(
+      "http://localhost:3000/api/share-card?exchange=belo"
+    );
+    const response = await GET(request);
     const bytes = new Uint8Array(await response.arrayBuffer());
 
     expect(response.status).toBe(200);
@@ -126,12 +133,29 @@ describe("GET /api/share-card", () => {
     expect(console.error).toHaveBeenCalled();
   });
 
+  it("returns 400 without public cache header when exchange query param is unsupported", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const response = await GET(
+      new NextRequest("http://localhost:3000/api/share-card?exchange=unknown")
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(response.headers.get("Cache-Control")).toBeNull();
+    expect(body.error).toBeTruthy();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
   it("returns 502 without public cache header when Bluelytics fails", async () => {
     stubUpstreamFetch(() =>
       Promise.resolve(new Response(null, { status: 503 }))
     );
 
-    const response = await GET();
+    const response = await GET(
+      new NextRequest("http://localhost:3000/api/share-card")
+    );
     const body = await response.json();
 
     expect(response.status).toBe(502);
